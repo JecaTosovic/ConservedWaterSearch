@@ -247,16 +247,17 @@ def test_visualise_pymol_density_map(cmd, tmp_path, monkeypatch, dx_path):
 
 
 def test_make_water_objects_wcw_hydrogens_once(cmd):
-    ox, a, b, c, d = [0.0, 0, 0], [1.0, 0, 0], [0, 1.0, 0], [-1.0, 0, 0], [0, -1.0, 0]
+    ox = [0.0, 0.0, 0.0]
+    a, b, c = [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]
+    d, e, f = [0.0, -1.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, -1.0]
     _initialize_pymol(reinitialize=True, finish=False)
-    # orientations (a, b), (a, c), (c, d) of one site share hydrogens a and c
-    _make_water_objects(["WCW"] * 3, [ox] * 3, [a, a, c], [b, c, d], None)
+    # orientations (a, b), (c, d), (e, a), (c, f) of one site: later ones bring new
+    # H1s and H2s and repeat a hydrogen of the first entry (a) and of one two back (c)
+    _make_water_objects(["WCW"] * 4, [ox] * 4, [a, c, e, c], [b, d, a, f], None)
     assert cmd.get_names() == ["WCW1"]
-    npt.assert_allclose(
-        sorted(cmd.get_coords("WCW1 and elem H").tolist()),
-        sorted(np.asarray([a, b, c, d]).tolist()),
-        atol=1e-3,
-    )
+    atoms = [(atom.name, atom.coord) for atom in cmd.get_model("WCW1").atom]
+    names = ["O", "H1", "H2", "H3", "H4", "H5", "H6"]
+    assert sorted(atoms) == sorted(zip(names, [ox, a, b, c, d, e, f], strict=True))
 
 
 def test_make_water_objects_identical_wcw_terminates(cmd):
@@ -296,13 +297,14 @@ def test_visualise_nglview():
         )
         assert isinstance(vv, nglview.NGLWidget)
     # waters are sent as local structures, nothing is fetched from a URL
-    loads = [m["args"][0] for m in _ngl_messages(vv, "loadFile")]
-    assert [load["type"] for load in loads] == ["blob", "blob"]
-    assert _pdb_atoms(loads[0]["data"]) == [
-        ("O", [0.0, 0.0, 0.0]),
-        ("H1", [1.0, 0.0, 0.0]),
-        ("H2", [0.0, 1.0, 0.0]),
+    messages = _ngl_messages(vv, "loadFile")
+    assert [m["args"][0]["type"] for m in messages] == ["blob", "blob"]
+    assert [_pdb_atoms(m["args"][0]["data"]) for m in messages] == [
+        [("O", [0.0, 0.0, 0.0]), ("H1", [1.0, 0.0, 0.0]), ("H2", [0.0, 1.0, 0.0])],
+        [("O", [1.0, 1.0, 1.0]), ("H1", [1.0, 1.1, 1.0]), ("H2", [1.0, 1.0, 1.1])],
     ]
+    # only the representation added below, no default one on top
+    assert [m["kwargs"]["defaultRepresentation"] for m in messages] == [False, False]
     colours = [m["kwargs"]["color"] for m in _ngl_messages(vv, "addRepresentation")]
     assert colours == ["red", "green"]
 
