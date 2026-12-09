@@ -1,3 +1,5 @@
+import inspect
+import itertools
 import os
 import shutil
 import tempfile
@@ -980,11 +982,17 @@ def test_water_types_found_in_fixed_order(set1_orientations, algorithm):
 
 
 def _spy_on_orientation_analysis(monkeypatch):
-    """Record (input, found a water) for every orientation analysis run."""
+    """Record (input, found a water) for every orientation analysis run.
+
+    The analysis itself runs without debug output, so debug runs open no plots.
+    """
     calls = []
+    signature = inspect.signature(hydrogen_orientation_analysis)
 
     def spy(orientations, *args):
-        result = hydrogen_orientation_analysis(orientations, *args)
+        call = signature.bind(orientations, *args)
+        call.arguments.update(verbose=0, debugH=0)
+        result = hydrogen_orientation_analysis(*call.args, **call.kwargs)
         calls.append(((orientations.tobytes(), repr(args)), len(result) > 0))
         return result
 
@@ -1014,49 +1022,85 @@ def test_skipped_failed_analyses_keep_results(monkeypatch, method):
     calls = _spy_on_orientation_analysis(monkeypatch)
     wc = WaterClustering(30)
     runs = []
-    # verbose output needs every analysis, so verbose runs skip none; the last
-    # run must not reuse what the first one learned
-    for verbose in (0, 1, 0):
-        wc.verbose = verbose
+    # debug and verbose output need every analysis, so those runs skip none; the
+    # last run must not reuse what the first one learned
+    for debug in ({}, {"verbose": 1}, {"debugH": 1}, {}):
+        wc.verbose, wc.debugH = debug.get("verbose", 0), debug.get("debugH", 0)
         calls.clear()
         getattr(wc, method)(Odata, H1, H2, clustering_algorithm="HDBSCAN")
         runs.append((list(calls), wc.water_type, wc.waterO, wc.waterH1, wc.waterH2))
-    assert len(runs[0][0]) < len(runs[1][0])
-    assert runs[2][0] == runs[0][0]
+    assert len(runs[0][0]) < len(runs[1][0]) == len(runs[2][0])
+    assert runs[3][0] == runs[0][0]
     for run in runs[1:]:
         assert run[1] == runs[0][1]
         for got, expected in zip(run[2:], runs[0][2:], strict=True):
             npt.assert_array_equal(got, expected)
 
 
+@pytest.mark.parametrize(
+    "method",
+    ["single_clustering", "multi_stage_reclustering", "quick_multi_stage_reclustering"],
+)
+def test_sites_with_identical_orientations_are_all_found(method):
+    # only failed analyses are skipped: a water found at one site must not hide
+    # a second site whose orientations are byte for byte the same
+    rng = np.random.default_rng(0)
+    angle = np.deg2rad(WATER_ANGLE_DEG)
+    H1 = np.array([1.0, 0.0, 0.0]) + rng.normal(scale=0.02, size=(30, 3))
+    H2 = np.array([np.cos(angle), np.sin(angle), 0.0])
+    H2 = H2 + rng.normal(scale=0.02, size=(30, 3))
+    site = rng.normal(scale=0.05, size=(30, 3))
+    # rows by snapshot: both sites take that snapshot's orientations
+    Odata = np.stack([site, site + np.array([10.0, 0, 0])], axis=1).reshape(-1, 3)
+    wc = WaterClustering(30)
+    getattr(wc, method)(
+        Odata,
+        np.repeat(H1, 2, axis=0),
+        np.repeat(H2, 2, axis=0),
+        clustering_algorithm="OPTICS",
+    )
+    assert wc.water_type == ["FCW", "FCW"]
+    npt.assert_allclose(
+        sorted(o[0] for o in wc.waterO), [site[:, 0].mean(), site[:, 0].mean() + 10]
+    )
+
+
 def _min_samples_grid(nsnaps, **kwargs):
     # fewer rows than nsnaps: the grid is set up, but nothing is clustered
     data = np.zeros((1, 3))
-    wc = WaterClustering(nsnaps)
-    grid = wc.min_samples
+    grids = []
     for method in ("multi_stage_reclustering", "quick_multi_stage_reclustering"):
+        wc = WaterClustering(nsnaps)
         getattr(wc, method)(data, data, data, clustering_algorithm="HDBSCAN", **kwargs)
-        if not kwargs:
-            assert wc.min_samples == grid
-    return wc.min_samples
+        grids.append(wc.min_samples)
+    assert grids[0] == grids[1]
+    return grids[0]
 
 
-@pytest.mark.parametrize("nsnaps", [40, 100, 200, 1000, 10**5, 10**6])
-def test_default_min_samples_grid_is_bounded(nsnaps):
-    grid = _min_samples_grid(nsnaps)
-    step = grid[0] - grid[1]
-    assert len(grid) <= 30
-    assert grid[0] == nsnaps
-    assert set(np.diff(grid)) == {-step}
-    # reaches down to the lower bound
-    assert int(0.25 * nsnaps) <= grid[-1] < int(0.25 * nsnaps) + step
-
-
-def test_small_or_explicit_min_samples_grid_unchanged():
-    for nsnaps in [*range(2, 41), 100, 1000]:
-        full = [i for i in range(nsnaps, int(0.25 * nsnaps) - 1, -1) if i >= 2]
+@pytest.mark.parametrize("lower_minsamp_pct", [0.25, 0.0, 0.03, 0.05, 0.5])
+def test_default_min_samples_grid(lower_minsamp_pct):
+    for nsnaps in [*range(2, 201), 10**5, 10**6]:
+        lowest = max(int(lower_minsamp_pct * nsnaps), 2)
+        full = list(range(nsnaps, lowest - 1, -1))
+        grid = _min_samples_grid(nsnaps, lower_minsamp_pct=lower_minsamp_pct)
+        if lower_minsamp_pct == 0.25:
+            assert WaterClustering(nsnaps).min_samples == grid
+        # at most 30 values, evenly spread with both ends included
+        assert len(grid) == min(30, len(full))
+        assert grid[0] == nsnaps
+        assert grid[-1] == lowest
+        gaps = [a - b for a, b in itertools.pairwise(grid)]
+        assert min(gaps, default=1) >= 1
+        assert max(gaps, default=1) - min(gaps, default=1) <= 1
         if len(full) <= 30:
-            assert _min_samples_grid(nsnaps) == full
-        assert _min_samples_grid(nsnaps, every_minsamp=1) == full
-    # an explicit step is still counted from the lower bound
+            assert grid == full
+
+
+def test_explicit_every_minsamp_grid_unchanged():
+    for nsnaps in [*range(2, 41), 100, 1000]:
+        for pct in (0.25, 0.0):
+            full = [i for i in range(nsnaps, int(pct * nsnaps) - 1, -1) if i >= 2]
+            grid = _min_samples_grid(nsnaps, lower_minsamp_pct=pct, every_minsamp=1)
+            assert grid == full
+    # an explicit step still counts up from the lower bound
     assert _min_samples_grid(100, every_minsamp=7) == list(range(95, 24, -7))

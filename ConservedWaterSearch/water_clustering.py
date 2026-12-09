@@ -22,7 +22,6 @@ if TYPE_CHECKING:
     pass
 
 import hashlib
-import math
 import numbers
 import os
 import shutil
@@ -139,14 +138,13 @@ class WaterClustering:
                 approach. Defaults to False.
             min_samples (list[int], optional): List of minimum samples
                 for OPTICS or HDBSCAN, each between 2 and ``nsnaps``. If
-                ``None`` values from ``nsnaps`` down to
-                ``max(int(0.25 * nsnaps), 2)`` are used: every integer
-                when that range holds 30 or fewer, otherwise every
-                ``ceil(n / 30)``-th value counted from ``nsnaps``, where
-                ``n`` is the number of integers in the range, so that at
-                most 30 values are tried. For single clustering users
-                should provide a single integer between 2 and ``nsnaps``.
-                Defaults to None.
+                ``None`` at most 30 values evenly spread between
+                ``nsnaps`` and ``max(int(0.25 * nsnaps), 2)`` are used,
+                both included and rounded to integers, so gaps between
+                neighbours differ by at most 1; that is every integer in
+                the range when it holds 30 or fewer. For single
+                clustering users should provide a single integer between
+                2 and ``nsnaps``. Defaults to None.
             xis (tuple[float], optional): List or tuple of xis for OPTICS
                 clustering. This is ignored for HDBSCAN. Defaults to
                 (0.1, 0.05, 0.01, 0.005, 0.001, 0.0005, 0.0001,
@@ -345,11 +343,14 @@ class WaterClustering:
             every_minsamp (int | None, optional): Step for sampling of
                 minsamp in range from ``nsnaps`` to ``lower_minsamp_pct``
                 times ``nsnaps``. If 1 uses all integer values in range.
-                If ``None`` the step grows with ``nsnaps`` so that at
-                most 30 values are tried, counted down from ``nsnaps``:
-                all integer values while the range holds 30 or fewer,
-                otherwise every ``ceil(n / 30)``-th value, where ``n`` is
-                the number of integers in the range. Defaults to None.
+                An explicit step counts up from the lower bound, so
+                ``nsnaps`` itself is only included when the step divides
+                ``nsnaps`` minus the lower bound. If ``None`` at most 30 values
+                evenly spread between ``nsnaps`` and the lower bound (at
+                least 2) are used, both included and rounded to
+                integers, so gaps between neighbours differ by at most
+                1; that is every integer in the range when it holds 30
+                or fewer. Defaults to None.
             xis (list[float], optional): List of xis for OPTICS
                 clustering. This is ignored for HDBSCAN. Defaults to
                 [ 0.1, 0.05, 0.01, 0.005, 0.001, 0.0005, 0.0001, 0.00001].
@@ -409,11 +410,14 @@ class WaterClustering:
             every_minsamp (int | None, optional): Step for sampling of
                 minsamp in range from ``nsnaps`` to ``lower_minsamp_pct``
                 times ``nsnaps``. If 1 uses all integer values in range.
-                If ``None`` the step grows with ``nsnaps`` so that at
-                most 30 values are tried, counted down from ``nsnaps``:
-                all integer values while the range holds 30 or fewer,
-                otherwise every ``ceil(n / 30)``-th value, where ``n`` is
-                the number of integers in the range. Defaults to None.
+                An explicit step counts up from the lower bound, so
+                ``nsnaps`` itself is only included when the step divides
+                ``nsnaps`` minus the lower bound. If ``None`` at most 30 values
+                evenly spread between ``nsnaps`` and the lower bound (at
+                least 2) are used, both included and rounded to
+                integers, so gaps between neighbours differ by at most
+                1; that is every integer in the range when it holds 30
+                or fewer. Defaults to None.
             xis (list[float], optional): List of xis for OPTICS
                 clustering. This is ignored for HDBSCAN. Defaults to
                 [ 0.1, 0.05, 0.01, 0.005, 0.001, 0.0005, 0.0001,
@@ -1258,19 +1262,22 @@ class WaterClustering:
             raise ValueError(msg)
         lowest = int(self.nsnaps * lower_minsamp_pct)
         if every_minsamp is None:
-            # at most 30 fits whatever nsnaps; every value while 30 or fewer
-            every_minsamp = max(math.ceil((self.nsnaps - lowest + 1) / 30), 1)
-            # count down from nsnaps, so the grid still starts there
-            lowest += (self.nsnaps - lowest) % every_minsamp
+            # OPTICS rejects min_samples below 2
+            grid = range(max(lowest, 2), self.nsnaps + 1)
+            # 30 values evenly spread over the range; while it holds 30 or fewer
+            # integers the spacing is at most 1, so rounding keeps every one
+            spread = np.linspace(grid[-1], grid[0], 30).round() if grid else []
+            minsamps: list = sorted({int(i) for i in spread}, reverse=True)
         elif not _is_int(every_minsamp):
             msg = "every_minsamp must be integer"
             raise TypeError(msg)
         elif every_minsamp <= 0 or every_minsamp > self.nsnaps:
             msg = "every_minsamp must be  0<every_minsamp<=nsnaps"
             raise ValueError(msg)
-        grid = range(lowest, self.nsnaps + 1, every_minsamp)
-        # OPTICS rejects min_samples below 2
-        minsamps: list = [i for i in reversed(grid) if i >= 2]
+        else:
+            grid = range(lowest, self.nsnaps + 1, every_minsamp)
+            # OPTICS rejects min_samples below 2
+            minsamps = [i for i in reversed(grid) if i >= 2]
         if not minsamps:
             msg = (
                 f"no min_samples of 2 or more in range({grid.start}, {grid.stop},"
