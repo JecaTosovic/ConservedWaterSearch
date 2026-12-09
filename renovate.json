@@ -26,5 +26,13 @@
   },
   "pixi": {
     "enabled": true
-  }
+  },
+  "packageRules": [
+    {
+      "description": "Python versions per pixi environment are managed by hand.",
+      "matchManagers": ["pixi"],
+      "matchPackageNames": ["python"],
+      "enabled": false
+    }
+  ]
 }
