@@ -25,6 +25,7 @@ import numbers
 import os
 import shutil
 import warnings
+from collections.abc import Iterable
 
 import numpy as np
 from sklearn.cluster import HDBSCAN, OPTICS, cluster_optics_xi
@@ -121,7 +122,7 @@ class WaterClustering:
 
         Args:
             nsnaps (int): Number of trajectory snapshots related to
-                the data set. Must be at least 2.
+                the data set.
             clustering_algorithm (str, optional): Options are "OPTICS",
                 "HDBSCAN" or "HDBSCAN_GPU" (HDBSCAN on GPU via cuML).
                 OPTICS provides slightly better results, but is also
@@ -223,17 +224,19 @@ class WaterClustering:
         if not _is_int(nsnaps):
             msg = f"nsnaps must be an integer, but its {type(nsnaps)}"
             raise TypeError(msg)
-        if nsnaps < 2:
-            msg = f"nsnaps must be at least 2, got {nsnaps}"
+        if nsnaps <= 0:
+            msg = f"nsnaps must be positive, got {nsnaps}"
             raise ValueError(msg)
         self.nsnaps: int = int(nsnaps)
         self.clustering_algorithm = clustering_algorithm
         self.water_types_to_find = water_types_to_find
         self.restart_after_find = restart_after_found
         if min_samples is None:
+            # empty for nsnaps=1, e.g. a placeholder before restart_cluster
             self.min_samples = self._check_and_setup_MSRC(0.25, 1)
         else:
             self.min_samples = min_samples
+            self._check_min_samples()
         self.xis = xis
         self.normalize_orientations: bool = normalize_orientations
         self.numbpct_oxygen = numbpct_oxygen
@@ -572,7 +575,8 @@ class WaterClustering:
                 self.clustering_algorithm = lines[1].strip(" ")
                 self.water_types_to_find = tuple([i for i in lines[2].split(" ")])
                 self.restart_after_find = lines[3] == "True"
-                self.min_samples = [int(i) for i in lines[4].split(" ")]
+                # older versions saved grids down to 1 or 0, which OPTICS rejects
+                self.min_samples = [int(i) for i in lines[4].split(" ") if int(i) >= 2]
                 self.xis = tuple([float(i) for i in lines[5].split(" ")])
                 self.numbpct_oxygen = float(lines[6])
                 self.normalize_orientations = lines[7] == "True"
@@ -614,7 +618,7 @@ class WaterClustering:
             creates an instance of :py:class:`WaterClustering`
             class by reading options from a file.
         """
-        instance = cls(2)
+        instance = cls(1)
         instance.read_and_set_water_clust_options(file_name)
         return instance
 
@@ -638,7 +642,7 @@ class WaterClustering:
             creates an instance of :py:class:`WaterClustering`
             class and restarts clustering
         """
-        instance = cls(2)
+        instance = cls(1)
         # keep checkpointing to the files the run is resumed from
         instance.output_file = partial_output
         instance.restart_data_file = partial_data_file
@@ -841,6 +845,13 @@ class WaterClustering:
         H2=None,
     ):
         # checked here because restarts from saved options skip the constructor checks
+        if len(self.min_samples) == 0:
+            msg = (
+                f"no min_samples of 2 or more to cluster with for nsnaps={self.nsnaps};"
+                " use more snapshots, a higher lower_minsamp_pct or a lower"
+                " every_minsamp"
+            )
+            raise ValueError(msg)
         if self.clustering_algorithm == "HDBSCAN_GPU":
             if CUML_HDBSCAN is None:
                 msg = "HDBSCAN_GPU requires cuML (RAPIDS), see installation docs"
@@ -1137,13 +1148,11 @@ class WaterClustering:
         if self.clustering_algorithm not in ("OPTICS", "HDBSCAN", "HDBSCAN_GPU"):
             msg = "clustering algorithm must be OPTICS, HDBSCAN or HDBSCAN_GPU"
             raise ValueError(msg)
-        # a single water type, xi or min_samples may be given without a sequence
+        # a single water type or xi may be given without a sequence
         if isinstance(self.water_types_to_find, str):
             self.water_types_to_find = (self.water_types_to_find,)
         if isinstance(self.xis, float):
             self.xis = (self.xis,)
-        if _is_int(self.min_samples):
-            self.min_samples = [self.min_samples]
         for i in self.water_types_to_find:
             if i not in ["FCW", "HCW", "WCW", "onlyO"]:
                 msg = (
@@ -1164,9 +1173,20 @@ class WaterClustering:
                     raise ValueError(msg)
         else:  # HDBSCAN variants have no xi
             self.xis = [0.0]
-        if not isinstance(self.min_samples, (list, tuple, np.ndarray)):
-            msg = f"min_samples must be an integer or a list, got {self.min_samples!r}"
+
+    def _check_min_samples(self):
+        # a single integer or any iterable of integers
+        if _is_int(self.min_samples):
+            self.min_samples = [self.min_samples]
+        if isinstance(self.min_samples, (str, bytes)) or not isinstance(
+            self.min_samples, Iterable
+        ):
+            msg = (
+                "min_samples must be an integer or an iterable of integers,"
+                f" got {self.min_samples!r}"
+            )
             raise TypeError(msg)
+        self.min_samples = list(self.min_samples)
         if len(self.min_samples) == 0:
             msg = "min_samples must not be empty"
             raise ValueError(msg)
@@ -1178,8 +1198,7 @@ class WaterClustering:
                 msg = f"min_samples must be between 2 and nsnaps={self.nsnaps}, got {i}"
                 raise ValueError(msg)
         # sort min_samples in descending order
-        if len(self.min_samples) > 1:
-            self.min_samples = sorted(self.min_samples, reverse=True)
+        self.min_samples.sort(reverse=True)
 
     def _check_and_setup_single(self, xis, minsamp):
         if minsamp is None:
@@ -1213,15 +1232,8 @@ class WaterClustering:
         grid = range(
             int(self.nsnaps * lower_minsamp_pct), self.nsnaps + 1, every_minsamp
         )
-        # OPTICS rejects min_samples below 2
-        minsamps: list = [i for i in reversed(grid) if i >= 2]
-        if not minsamps:
-            msg = (
-                f"no min_samples of 2 or more in range({grid.start}, {grid.stop},"
-                f" {grid.step}); raise lower_minsamp_pct or lower every_minsamp"
-            )
-            raise ValueError(msg)
-        return minsamps
+        # OPTICS rejects min_samples below 2; an empty grid is reported at run time
+        return [i for i in reversed(grid) if i >= 2]
 
     def _check_data(self, Odata, H1, H2):
         if (H1 is None or H2 is None) and "onlyO" not in self.water_types_to_find:

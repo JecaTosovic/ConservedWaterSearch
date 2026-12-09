@@ -1,4 +1,5 @@
 import os
+import shutil
 import tempfile
 import warnings
 
@@ -630,16 +631,134 @@ def test_scalar_xis_are_wrapped():
     )
 
 
+def _first_snapshots(n_snapshots):
+    # rows are ordered by snapshot
+    return [a[: n_snapshots * N_WATERS] for a in _load_cluster_dataset("set2")]
+
+
 @pytest.mark.parametrize("algorithm", ["OPTICS", "HDBSCAN"])
 def test_few_snapshots_keep_min_samples_at_least_two(algorithm):
-    Odata, H1, H2 = _load_cluster_dataset("set2")
-    n_rows = 4 * N_WATERS  # rows are ordered by snapshot: first 4 snapshots
+    Odata, H1, H2 = _first_snapshots(4)
     wc = WaterClustering(4)
     assert min(wc.min_samples) >= 2
-    wc.multi_stage_reclustering(
-        Odata[:n_rows], H1[:n_rows], H2[:n_rows], clustering_algorithm=algorithm
-    )
+    wc.multi_stage_reclustering(Odata, H1, H2, clustering_algorithm=algorithm)
     assert min(wc.min_samples) >= 2
+
+
+def test_single_clustering_default_minsamp_at_least_two():
+    Odata, H1, H2 = _first_snapshots(2)
+    wc = WaterClustering(2)
+    wc.single_clustering(Odata, H1, H2)
+    assert wc.min_samples == [2]
+
+
+def test_numpy_integer_minsamp_and_every_minsamp():
+    Odata, H1, H2 = _load_cluster_dataset("set2")
+    wc = WaterClustering(30)
+    wc.single_clustering(
+        Odata, H1, H2, clustering_algorithm="HDBSCAN", minsamp=np.int64(24)
+    )
+    assert wc.min_samples == [24]
+    wc.quick_multi_stage_reclustering(
+        Odata, H1, H2, clustering_algorithm="HDBSCAN", every_minsamp=np.int64(3)
+    )
+    assert wc.min_samples == [28, 25, 22, 19, 16, 13, 10, 7]
+
+
+def test_restart_with_placeholder_nsnaps(tmp_path, monkeypatch):
+    Odata, H1, H2 = _load_cluster_dataset("set2")
+    out, dat = _checkpointed_files(tmp_path)
+    wc = WaterClustering(30, output_file=out, restart_data_file=dat)
+    _run_until_first_checkpoint(
+        monkeypatch,
+        wc.single_clustering,
+        Odata,
+        H1,
+        H2,
+        clustering_algorithm="HDBSCAN",
+    )
+    n_saved = len(read_results(out)[0])
+    sized_out, sized_dat = str(tmp_path / "sized.dat"), str(tmp_path / "sized_data.dat")
+    shutil.copy(out, sized_out)
+    shutil.copy(dat, sized_dat)
+    # nsnaps and all other options are read from the results file
+    wc = WaterClustering(1, output_file=out, restart_data_file=dat)
+    wc.restart_cluster(out, dat)
+    sized = WaterClustering(30, output_file=sized_out, restart_data_file=sized_dat)
+    sized.restart_cluster(sized_out, sized_dat)
+    assert wc.nsnaps == 30
+    assert len(wc.water_type) > n_saved
+    assert wc.water_type == sized.water_type
+    npt.assert_allclose(wc.waterO, sized.waterO)
+    npt.assert_allclose(wc.waterH1, sized.waterH1)
+    npt.assert_allclose(wc.waterH2, sized.waterH2)
+    assert read_results(out)[0] == wc.water_type
+
+
+def test_run_with_one_snapshot_reports_empty_grid():
+    data = np.zeros((1, 3))
+    wc = WaterClustering(1)
+    with pytest.raises(ValueError, match=r"no min_samples of 2 or more .* nsnaps=1"):
+        wc.run(data, data, data)
+
+
+def test_constructor_accepts_iterable_min_samples():
+    Odata, H1, H2 = _load_cluster_dataset("set2")
+    results = []
+    for min_samples in (range(24, 31), list(range(24, 31))):
+        wc = WaterClustering(
+            30,
+            min_samples=min_samples,
+            clustering_algorithm="HDBSCAN",
+            restart_after_found=True,
+        )
+        assert wc.min_samples == list(range(30, 23, -1))
+        wc.run(Odata, H1, H2)
+        results.append((wc.water_type, wc.waterO))
+    assert results[0][0] == results[1][0]
+    assert len(results[0][0]) > 0
+    npt.assert_allclose(results[0][1], results[1][1])
+
+
+def _write_options(path, nsnaps, algorithm, min_samples_line, restart=False):
+    """Write an options header as older versions saved it."""
+    WaterClustering(
+        nsnaps, clustering_algorithm=algorithm, restart_after_found=restart
+    )._save_clustering_options(path)
+    with open(path) as f:
+        lines = f.read().splitlines()
+    lines[4] = min_samples_line
+    with open(path, "w") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+def test_single_clustering_ignores_saved_min_samples(tmp_path):
+    Odata, H1, H2 = _first_snapshots(4)
+    path = str(tmp_path / "results.dat")
+    _write_options(path, 4, "HDBSCAN", "5 4 3 2 1")
+    wc = WaterClustering.create_from_file(path)
+    wc.single_clustering(Odata, H1, H2, clustering_algorithm="HDBSCAN", minsamp=4)
+    reference = WaterClustering(4)
+    reference.single_clustering(
+        Odata, H1, H2, clustering_algorithm="HDBSCAN", minsamp=4
+    )
+    assert len(wc.water_type) > 0
+    assert wc.water_type == reference.water_type
+    npt.assert_allclose(wc.waterO, reference.waterO)
+
+
+def test_restart_from_file_with_min_samples_below_two(tmp_path):
+    Odata, H1, H2 = _first_snapshots(4)
+    out, dat = _checkpointed_files(tmp_path)
+    _write_options(out, 4, "OPTICS", "4 3 2 1", restart=True)
+    np.savetxt(dat, np.c_[Odata, H1, H2])
+    wc = WaterClustering.create_from_files_and_restart(out, dat)
+    reference = WaterClustering(4)
+    reference.multi_stage_reclustering(Odata, H1, H2)
+    assert wc.min_samples == reference.min_samples == [4, 3, 2]
+    assert len(wc.water_type) > 0
+    assert wc.water_type == reference.water_type
+    npt.assert_allclose(wc.waterO, reference.waterO)
 
 
 def test_nsnaps_accepts_numpy_integer():
@@ -655,7 +774,6 @@ def test_nsnaps_accepts_numpy_integer():
         (10.0, TypeError),
         ("10", TypeError),
         (0, ValueError),
-        (1, ValueError),
     ],
 )
 def test_invalid_nsnaps(nsnaps, error):
@@ -724,7 +842,11 @@ def test_constructor_wraps_single_min_samples():
         ({"xis": [1]}, TypeError, "xis must contain floats"),
         ({"xis": [1.5]}, ValueError, "xis should be between 0 and 1"),
         ({"min_samples": []}, ValueError, "min_samples must not be empty"),
-        ({"min_samples": "5"}, TypeError, "min_samples must be an integer or a list"),
+        (
+            {"min_samples": "5"},
+            TypeError,
+            "min_samples must be an integer or an iterable of integers",
+        ),
         ({"min_samples": [1]}, ValueError, "min_samples must be between 2 and"),
         ({"min_samples": [5, 11]}, ValueError, "min_samples must be between 2 and"),
         ({"min_samples": [5.0]}, TypeError, "min_samples must contain integers"),
