@@ -7,6 +7,7 @@ import pytest
 
 from ConservedWaterSearch.utils import (
     _append_new_result,
+    get_orientations_from_positions,
     read_results,
     visualise_nglview,
     visualise_pymol,
@@ -158,3 +159,15 @@ def test_visualise_nglview():
             aligned_protein=None,
         )
         assert isinstance(vv, nglview.NGLWidget)
+
+
+def test_visualise_nglview_oxygen_only():
+    vv = visualise_nglview(["onlyO"], [[0.0, 0.0, 0.0]], [], [])
+    assert isinstance(vv, nglview.NGLWidget)
+
+
+def test_get_orientations_from_positions_wrong_length():
+    coordsO = np.zeros((2, 3))
+    coordsH = np.zeros((3, 3))
+    with pytest.raises(Exception, match="Hydrogen array of wrong length"):
+        get_orientations_from_positions(coordsO, coordsH)

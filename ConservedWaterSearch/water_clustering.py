@@ -493,8 +493,8 @@ class WaterClustering:
             data: np.ndarray = np.loadtxt(partial_data_file)
             if data.shape[1] == 3:
                 Odata: np.ndarray = data
-                H1: None | np.ndarray = None
-                H2: None | np.ndarray = None
+                H1: np.ndarray | None = None
+                H2: np.ndarray | None = None
             else:
                 Odata = data[:, :3]
                 H1 = data[:, 3:6]
@@ -1037,8 +1037,8 @@ class WaterClustering:
         self,
         elements: np.ndarray,
         Odata: np.ndarray,
-        H1: None | np.ndarray = None,
-        H2: None | np.ndarray = None,
+        H1: np.ndarray | None = None,
+        H2: np.ndarray | None = None,
     ) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None]:
         """A helper function for deleting data from during MSRC procedure.
 

@@ -153,9 +153,10 @@ def water_clustering_setup(request):
 
 @pytest.fixture
 def water_clustering_setup_for_deletion():
-    with tempfile.NamedTemporaryFile(
-        mode="w+", delete=True
-    ) as dat, tempfile.NamedTemporaryFile(mode="w+", delete=True) as res:
+    with (
+        tempfile.NamedTemporaryFile(mode="w+", delete=True) as dat,
+        tempfile.NamedTemporaryFile(mode="w+", delete=True) as res,
+    ):
         wc = WaterClustering(10, output_file=res.name, restart_data_file=dat.name)
         Odata = np.asarray([[0.1, 0.1, 0.1], [1.5, 1.6, 1.7], [1.9, 5.8, 5.6]])
         H1 = np.asarray([[0.8, 0.5, 0.8], [1.4, 0.6, 3.7], [3.9, 5.1, 5.9]])
