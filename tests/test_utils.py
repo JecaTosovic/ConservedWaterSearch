@@ -1,19 +1,66 @@
 import tempfile
+import threading
 
 import nglview
 import numpy as np
 import numpy.testing as npt
 import pytest
 
+from ConservedWaterSearch import utils
 from ConservedWaterSearch.utils import (
     _append_new_result,
     _check_mpl_installation,
+    _initialize_pymol,
+    _make_water_objects,
     get_orientations_from_positions,
     read_results,
     visualise_nglview,
     visualise_pymol,
+    visualise_pymol_from_pdb,
 )
 from ConservedWaterSearch.water_clustering import WaterClustering
+
+ONE_FCW = (["FCW"], [[0.0, 0.0, 8.0]], [[1.0, 0.0, 8.0]], [[0.0, 1.0, 8.0]])
+
+# 2x2x2 OpenDX density grid
+DX_MAP = """object 1 class gridpositions counts 2 2 2
+origin 0 0 0
+delta 1 0 0
+delta 0 1 0
+delta 0 0 1
+object 2 class gridconnections counts 2 2 2
+object 3 class array type double rank 0 items 8 data follows
+0 1 0 1 0 1 0 1
+object "density" class field
+"""
+
+
+@pytest.fixture
+def cmd():
+    return pytest.importorskip("pymol").cmd
+
+
+@pytest.fixture
+def structures(cmd, tmp_path):
+    """Protein with ligand LIG in a dotted folder, and a crystal structure.
+
+    The crystal structure is the same protein without LIG, moved 30 A along
+    x, with one water next to LIG and one 40 A away from it.
+    """
+    (tmp_path / "run.1").mkdir()
+    protein = str(tmp_path / "run.1" / "prot.pdb")
+    crystal = str(tmp_path / "crystal.pdb")
+    cmd.reinitialize()
+    cmd.fab("AAAAA", "prot", ss=1)
+    cmd.pseudoatom("prot", pos=[0.0, 0.0, 0.0], name="C1", resn="LIG", elem="C")
+    cmd.save(protein, "prot")
+    cmd.copy("crystal", "prot")
+    cmd.remove("crystal and resn LIG")
+    for resi, pos in ((101, [1.0, 2.0, 0.5]), (102, [40.0, 0.0, 0.0])):
+        cmd.pseudoatom("crystal", pos=pos, name="O", resn="HOH", resi=resi, elem="O")
+    cmd.translate([30.0, 0.0, 0.0], "crystal", camera=0)
+    cmd.save(crystal, "crystal")
+    return protein, crystal
 
 
 def _write_sample_results_file(path, with_hydrogens=True):
@@ -152,6 +199,94 @@ def test_visualise_pymol_with_align_protein():
         )
 
 
+@pytest.mark.parametrize("from_pdb", [False, True])
+def test_visualise_pymol_active_site_names(cmd, structures, monkeypatch, from_pdb):
+    protein, _ = structures
+    seen = {}
+    monkeypatch.setattr(
+        utils, "_add_polar_contacts", lambda waters, aa: seen.update(aa=aa)
+    )
+    monkeypatch.setattr(
+        utils, "_fix_pymol_camera", lambda centre, waters: seen.update(centre=centre)
+    )
+    kwargs = {"active_site_ids": [2], "polar_contacts": True, "lunch_pymol": False}
+    if from_pdb:
+        visualise_pymol_from_pdb(protein, **kwargs)
+    else:
+        visualise_pymol(*ONE_FCW, aligned_protein=protein, **kwargs)
+    # polar contacts get the active-site residues, the camera the centre pseudoatom
+    assert cmd.get_type(seen["aa"]) == "selection"
+    assert cmd.count_atoms(seen["aa"]) > 0
+    assert cmd.count_atoms(f"{seen['aa']} and not resi 2") == 0
+    assert cmd.get_type(seen["centre"]) == "object:molecule"
+    assert cmd.count_atoms(seen["centre"]) == 1
+
+
+@pytest.mark.parametrize("from_pdb", [False, True])
+@pytest.mark.parametrize("site", [{"ligand_resname": "LIG"}, {"active_site_ids": [2]}])
+def test_visualise_pymol_crystal_waters(cmd, structures, monkeypatch, from_pdb, site):
+    protein, crystal = structures
+    monkeypatch.setattr(cmd, "fetch", lambda code: cmd.load(crystal, code))
+    kwargs = {"crystal_waters": "1abc", "lunch_pymol": False, **site}
+    if from_pdb:
+        visualise_pymol_from_pdb(protein, **kwargs)
+    else:
+        visualise_pymol(*ONE_FCW, aligned_protein=protein, **kwargs)
+    # aligned onto the protein, only the water next to the site is selected
+    assert cmd.count_atoms("crystal_waters") == 1
+    npt.assert_allclose(cmd.get_coords("crystal_waters"), [[1.0, 2.0, 0.5]], atol=1e-3)
+
+
+@pytest.mark.parametrize("dx_path", ["./waters.dx", "run.1/x.dx"])
+def test_visualise_pymol_density_map(cmd, tmp_path, monkeypatch, dx_path):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "run.1").mkdir()
+    (tmp_path / dx_path).write_text(DX_MAP)
+    visualise_pymol(*ONE_FCW, density_map=dx_path, lunch_pymol=False)
+    assert cmd.get_type("water_density") == "object:volume"
+
+
+def test_make_water_objects_wcw_hydrogens_once(cmd):
+    ox, a, b, c, d = [0.0, 0, 0], [1.0, 0, 0], [0, 1.0, 0], [-1.0, 0, 0], [0, -1.0, 0]
+    _initialize_pymol(reinitialize=True, finish=False)
+    # orientations (a, b), (a, c), (c, d) of one site share hydrogens a and c
+    _make_water_objects(["WCW"] * 3, [ox] * 3, [a, a, c], [b, c, d], None)
+    assert cmd.get_names() == ["WCW1"]
+    npt.assert_allclose(
+        sorted(cmd.get_coords("WCW1 and elem H").tolist()),
+        sorted(np.asarray([a, b, c, d]).tolist()),
+        atol=1e-3,
+    )
+
+
+def test_make_water_objects_identical_wcw_terminates(cmd):
+    ox, h1, h2 = [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]
+    _initialize_pymol(reinitialize=True, finish=False)
+    # in a thread so that an endless loop fails the test instead of hanging it
+    worker = threading.Thread(
+        target=_make_water_objects,
+        args=(["WCW"] * 3, [ox] * 3, [h1] * 3, [h2] * 3, None),
+        daemon=True,
+    )
+    worker.start()
+    worker.join(timeout=10)
+    assert not worker.is_alive(), "_make_water_objects did not finish"
+    assert cmd.get_names() == ["WCW1"]
+    assert cmd.count_atoms("WCW1") == 3
+
+
+def _ngl_messages(view, method):
+    """Messages the widget queued for its frontend with this method name."""
+    return [m for m in view._ngl_msg_archive if m["methodName"] == method]
+
+
+def _pdb_atoms(text):
+    return [
+        (line[12:16].strip(), [float(line[i : i + 8]) for i in (30, 38, 46)])
+        for line in text.splitlines()
+    ]
+
+
 def test_visualise_nglview():
     with tempfile.NamedTemporaryFile(mode="w+", delete=True) as res_file:
         _write_sample_results_file(res_file.name, with_hydrogens=True)
@@ -160,11 +295,37 @@ def test_visualise_nglview():
             aligned_protein=None,
         )
         assert isinstance(vv, nglview.NGLWidget)
+    # waters are sent as local structures, nothing is fetched from a URL
+    loads = [m["args"][0] for m in _ngl_messages(vv, "loadFile")]
+    assert [load["type"] for load in loads] == ["blob", "blob"]
+    assert _pdb_atoms(loads[0]["data"]) == [
+        ("O", [0.0, 0.0, 0.0]),
+        ("H1", [1.0, 0.0, 0.0]),
+        ("H2", [0.0, 1.0, 0.0]),
+    ]
+    colours = [m["kwargs"]["color"] for m in _ngl_messages(vv, "addRepresentation")]
+    assert colours == ["red", "green"]
 
 
-def test_visualise_nglview_oxygen_only():
-    vv = visualise_nglview(["onlyO"], [[0.0, 0.0, 0.0]], [], [])
+def test_visualise_nglview_active_site_selection(tmp_path):
+    protein = tmp_path / "prot.pdb"
+    protein.write_text(
+        "ATOM      1  CA  ALA A   1       0.000   0.000   0.000"
+        "  1.00  0.00           C\n"
+    )
+    vv = visualise_nglview([], [], [], [], str(protein), active_site_ids=[1, 5, 77])
+    selections = [m["kwargs"]["sele"] for m in _ngl_messages(vv, "addRepresentation")]
+    assert "1 or 5 or 77" in selections
+
+
+# empty hydrogen lists as WaterClustering keeps them, lists of [] as read_results
+@pytest.mark.parametrize("hydrogens", [[], [[]]])
+def test_visualise_nglview_oxygen_only(hydrogens):
+    vv = visualise_nglview(["O_clust"], [[0.0, 0.0, 0.0]], hydrogens, hydrogens)
     assert isinstance(vv, nglview.NGLWidget)
+    loads = [m["args"][0]["data"] for m in _ngl_messages(vv, "loadFile")]
+    assert [_pdb_atoms(text) for text in loads] == [[("O", [0.0, 0.0, 0.0])]]
+    assert len(_ngl_messages(vv, "addRepresentation")) == 1
 
 
 def test_get_orientations_from_positions_wrong_length():

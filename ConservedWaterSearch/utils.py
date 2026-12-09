@@ -224,12 +224,13 @@ def _determine_active_site_ids(active_site_ids: list[int]):
     active_site_center = cmd.get_unused_name("activesite_center_")
     cmd.pseudoatom(active_site_center, aminokis_u_am)
     cmd.hide(representation="everything", selection=active_site_center)
-    return active_site_center, aminokis_u_am
+    return aminokis_u_am, active_site_center
 
 
 def _add_density_map(density_map: str):
     cmd.load(density_map)
-    cmd.volume("water_density", density_map.split(".", maxsplit=1)[0])
+    # the object name cmd.load gave the map (handles dotted dirs, reserved names)
+    cmd.volume("water_density", cmd.filename_to_objectname(density_map))
 
 
 def _add_crystal_waters(
@@ -254,10 +255,7 @@ def _add_crystal_waters(
     elif active_site_ids is not None:
         cmd.select(
             "crystal_waters",
-            "("
-            + crystal_waters
-            + " and SOL) within 10 of resname "
-            + active_site_center,
+            "(" + crystal_waters + " and SOL) within 10 of " + active_site_center,
         )
     else:
         cmd.select("crystal_waters", crystal_waters + " and SOL")
@@ -330,7 +328,7 @@ def _make_water_objects(water_type, waterO, waterH1, waterH2, output_file):
             _add_hydrogen_and_bond(wname, H2pos, "H2", resn, highest_resi + 1)
             # check future water type
             add_ind = 0
-            ghind = 0
+            shown = [H1pos, H2pos]  # hydrogens already in this water object
             while ind + add_ind + 1 < len(water_type) and tip != "FCW":
                 if (
                     tip == "HCW"
@@ -350,51 +348,21 @@ def _make_water_objects(water_type, waterO, waterH1, waterH2, output_file):
                     and water_type[ind + add_ind + 1] == "WCW"
                     and np.array_equal(Opos, waterO[ind + add_ind + 1])
                 ):
-                    hind = 0
-                    # check for all previos Hs
-                    H1eq = [
-                        True
-                        if np.array_equal(waterH1[ind], waterH1[ind + dind + 1])
-                        else False
-                        for dind in range(add_ind)
-                    ] + [
-                        True
-                        if np.array_equal(waterH2[ind], waterH1[ind + dind + 1])
-                        else False
-                        for dind in range(add_ind)
-                    ]
-                    if H1eq.count(True) == 0:
-                        _add_hydrogen_and_bond(
-                            wname,
-                            waterH1[ind + add_ind + 1],
-                            f"H{add_ind + ghind + 3}",
-                            resn,
-                            highest_resi + 1,
-                        )
-                        hind += 1
-                    H2eq = [
-                        True
-                        if np.array_equal(waterH1[ind], waterH2[ind + dind + 1])
-                        else False
-                        for dind in range(add_ind)
-                    ] + [
-                        True
-                        if np.array_equal(waterH2[ind], waterH2[ind + dind + 1])
-                        else False
-                        for dind in range(add_ind)
-                    ]
-                    if H2eq.count(True) == 0:
-                        _add_hydrogen_and_bond(
-                            wname,
-                            waterH2[ind + add_ind + 1],
-                            f"H{add_ind + hind + ghind + 3}",
-                            resn,
-                            highest_resi + 1,
-                        )
-                        hind += 1
-                    if hind > 0:
-                        add_ind += 1
-                        ghind += hind
+                    for Hpos in (
+                        waterH1[ind + add_ind + 1],
+                        waterH2[ind + add_ind + 1],
+                    ):
+                        if not any(np.array_equal(Hpos, h) for h in shown):
+                            _add_hydrogen_and_bond(
+                                wname,
+                                Hpos,
+                                f"H{len(shown) + 1}",
+                                resn,
+                                highest_resi + 1,
+                            )
+                            shown.append(Hpos)
+                    # this orientation is merged even if all its hydrogens were shown
+                    add_ind += 1
                 else:
                     break
             ind += 1 + add_ind
@@ -526,7 +494,7 @@ def visualise_pymol(
     if crystal_waters and aligned_protein is not None:
         _add_crystal_waters(
             crystal_waters,
-            aligned_protein,
+            cmd.filename_to_objectname(aligned_protein),
             ligand_resname,
             dist,
             active_site_ids,
@@ -635,7 +603,7 @@ def visualise_pymol_from_pdb(
     if crystal_waters is not None:
         _add_crystal_waters(
             crystal_waters,
-            pdbfile.split(".", maxsplit=1)[0],
+            cmd.filename_to_objectname(pdbfile),
             ligand_resname,
             dist,
             active_site_ids,
@@ -735,26 +703,27 @@ def visualise_nglview(
         view.clear_representations()
         view.add_representation("surface", selection="protein", opacity=0.5)
         view.add_representation("ball+stick", selection="water", color="red")
-        selection = ""
         if active_site_ids is not None:
-            for i in active_site_ids:
-                selection = selection[: len(selection) - 3]
-                selection += str(i) + " or "
             view.add_representation(
                 "ball+stick",
-                selection=selection,
+                selection=" or ".join(str(i) for i in active_site_ids),
                 color="pink",
             )
     else:
         view = ngl.NGLWidget()
-    col = {"FCW": "red", "WCW": "blue", "HCW": "green"}
-    # not strict: oxygen-only results have empty hydrogen lists, nothing to draw
-    for tip, Opos, H1pos, H2pos in zip(
-        water_type, waterO, waterH1, waterH2, strict=False
-    ):
-        view.add_pdbid("hoh")
+    col = {"FCW": "red", "WCW": "blue", "HCW": "green", "O_clust": "orange"}
+    for i, (tip, Opos) in enumerate(zip(water_type, waterO, strict=True)):
+        atoms = [("O", Opos)]
+        if tip != "O_clust":  # oxygen-only results have no hydrogens
+            atoms += [("H1", waterH1[i]), ("H2", waterH2[i])]
+        # built locally: there is no "hoh" entry to fetch from the PDB
+        pdb = "".join(
+            f"HETATM{n:5d}  {name:<3} HOH W   1    {x:8.3f}{y:8.3f}{z:8.3f}"
+            f"  1.00  0.00{name[0]:>12}\n"
+            for n, (name, (x, y, z)) in enumerate(atoms, 1)
+        )
+        view.add_structure(ngl.TextStructure(pdb), default_representation=False)
         view[-1].add_representation("licorice", color=col[tip])
-        view[-1].set_coordinates(np.asarray([H1pos, Opos, H2pos]))
     if crystal_waters is not None:
         view.add_pdbid(crystal_waters)
         view[-1].add_representation("spacefill", selection="water", color="red")
