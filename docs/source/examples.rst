@@ -43,7 +43,7 @@ The central object for determination of conserved waters from MD trajectories is
 Identification of conserved waters using full water data
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-In this example we shall perform Multi Stage Re-Clustering (MSRC) procedure which is slow, but produces excellent results in most cases. This means that most conserved waters will be properly detected. In this example we shall perform clustering on both oxygen and hydrogen coordination data.
+In this example we shall perform Multi Stage Re-Clustering (MSRC) procedure which is slow, but produces excellent results in most cases. This means that most conserved waters will be properly detected. In this example we shall perform clustering on both oxygen and hydrogen coordination data. Oxygens are clustered with HDBSCAN by default; OPTICS provides slightly better results, but is also slower, and can be chosen with :code:`clustering_algorithm="OPTICS"` given to :code:`WaterClustering` or to the clustering method.
 
 .. code:: python
 
