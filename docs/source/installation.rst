@@ -27,7 +27,7 @@ ConservedWaterSearch can be installed via :code:`pip` from `PyPI <https://pypi.o
 Optional visualization dependencies
 ===================================
 
-`PyMOL <https://PyMOL.org/2/>`_ is required for visualization only, if so desired. If not, it's installation can be skipped. PyMOL is not available via PyPI (:code:`pip`), but can be installed from conda-forge. If PyMOL is already installed in your current ``python`` environment it can be used with CWS. If not, the free (open-source) version can be installed from `conda-forge <https://conda-forge.org/>`_ via :code:`conda` (or :code:`mamba`):
+`PyMOL <https://PyMOL.org/2/>`_ is required for visualization only, if so desired. If not, its installation can be skipped. PyMOL is not available via PyPI (:code:`pip`), but can be installed from conda-forge. If PyMOL is already installed in your current ``python`` environment it can be used with CWS. If not, the free (open-source) version can be installed from `conda-forge <https://conda-forge.org/>`_ via :code:`conda` (or :code:`mamba`):
 
 .. code:: bash
 
@@ -55,7 +55,7 @@ To install with both nglview and matplotlib use:
 
 .. code:: bash
 
-   pip install ConservedWaterSearch[all]
+   pip install "ConservedWaterSearch[nglview,debug]"
 
 Tests
 =====
@@ -93,7 +93,7 @@ or :code:`pip`:
 
    pip install sphinx sphinx_rtd_theme sphinxcontrib-bibtex
 
-The documentation can be build from the :code:`docs` folder:
+The documentation can be built from the :code:`docs` folder:
 
 .. code:: bash
 

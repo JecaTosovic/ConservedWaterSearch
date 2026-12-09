@@ -20,7 +20,7 @@ Conserved water molecules can be classified into 3 distinct conserved water type
 .. image:: https://raw.githubusercontent.com/JecaTosovic/ConservedWaterSearch/main/docs/source/figs/WaterTypes.png
   :width: 700
 
-Both, MSRC and SC can be used with either OPTICS (via `sklearn <https://scikit-learn.org/stable/modules/generated/sklearn.cluster.OPTICS.html>`_) and `HDBSCAN <https://hdbscan.readthedocs.io/en/latest/index.html>`_. MSRC approach using either of the two algorithms produces better quality results at the cost of computational time, while SC approach produces lowe quality results at a fraction of the computational cost.
+Both, MSRC and SC can be used with either OPTICS (via `sklearn <https://scikit-learn.org/stable/modules/generated/sklearn.cluster.OPTICS.html>`_) and HDBSCAN (via `sklearn <https://scikit-learn.org/stable/modules/generated/sklearn.cluster.HDBSCAN.html>`__). MSRC approach using either of the two algorithms produces better quality results at the cost of computational time, while SC approach produces lower quality results at a fraction of the computational cost.
 
 Important links
 ===============
@@ -38,7 +38,7 @@ See `this article <https://doi.org/10.1021/acs.jcim.2c00801>`_.
 
 Installation
 ============
-The easiest ways to install **ConservedWaterSearch** is to install it from conda-forge using :code:`conda`:
+The easiest way to install **ConservedWaterSearch** is to install it from conda-forge using :code:`conda`:
 
 .. code:: bash
 
@@ -55,7 +55,7 @@ Optional visualization dependencies
 
 nglview can be installed from PyPI (:code:`pip`) or :code:`conda` or when installing CWS
 through :code:`pip` by using :code:`pip install ConservedWaterSearch[nglview]`.
-`PyMOL <https://PyMOL.org/2/>`_ is the recomended visualization tool for CWS and can be installed
+`PyMOL <https://PyMOL.org/2/>`_ is the recommended visualization tool for CWS and can be installed
 only using :code:`conda` or from source. PyMOL is not available via PyPI
 (:code:`pip`), but can be installed from conda-forge. If PyMOL is
 already installed in your current ``python`` environment it can be used
@@ -78,12 +78,12 @@ and paid (licensed version) from schrodinger channel (see `here
 Matplotlib is only required for analyzing of clustering and is useful
 if default values of clustering parameters need to be fine-tuned (which
 should be relatively rarely). You can install it from :code:`pip` or :code:`conda` or
-when installing CWS through :code:`pip` by using :code:`pip install ConservedWaterSearch[matplotlib]`.
-Both mpl and nglveiw can be installed when installing CWS by using:
+when installing CWS through :code:`pip` by using :code:`pip install ConservedWaterSearch[debug]`.
+Both matplotlib and nglview can be installed when installing CWS by using:
 
 .. code:: bash
 
-   pip install ConservedWaterSearch[all]
+   pip install "ConservedWaterSearch[nglview,debug]"
 
 For more information see `installation <https://conservedwatersearch.readthedocs.io/en/latest/installation.html>`_.
 
