@@ -1,5 +1,6 @@
 import os
 import tempfile
+import warnings
 
 import numpy as np
 import numpy.testing as npt
@@ -407,3 +408,129 @@ def test_hdbscan_gpu_min_samples_limit(monkeypatch):
         wc.multi_stage_reclustering(
             Odata, Odata, Odata, clustering_algorithm="HDBSCAN_GPU"
         )
+
+
+class _SimulatedCrashError(Exception):
+    pass
+
+
+_save_intermediate_data = WaterClustering._save_intermediate_data
+
+
+def _crash_after_checkpoint(self, *args):
+    _save_intermediate_data(self, *args)
+    raise _SimulatedCrashError
+
+
+def _run_until_first_checkpoint(monkeypatch, run, *args, **kwargs):
+    """Call ``run``, simulating a crash right after its first checkpoint."""
+    with monkeypatch.context() as m:
+        m.setattr(WaterClustering, "_save_intermediate_data", _crash_after_checkpoint)
+        with pytest.raises(_SimulatedCrashError):
+            run(*args, **kwargs)
+
+
+def _checkpointed_files(tmp_path):
+    return str(tmp_path / "results.dat"), str(tmp_path / "data.dat")
+
+
+def test_restart_keeps_all_waters_in_output_file(tmp_path, monkeypatch):
+    Odata, H1, H2 = _load_cluster_dataset("set2")
+    reference = WaterClustering(30)
+    reference.multi_stage_reclustering(Odata, H1, H2, clustering_algorithm="HDBSCAN")
+    out, dat = _checkpointed_files(tmp_path)
+    wc = WaterClustering(30, output_file=out, restart_data_file=dat)
+    _run_until_first_checkpoint(
+        monkeypatch,
+        wc.multi_stage_reclustering,
+        Odata,
+        H1,
+        H2,
+        clustering_algorithm="HDBSCAN",
+    )
+    n_saved = len(read_results(out)[0])
+    # the restart checkpoints to the files it resumed from, then crashes again
+    _run_until_first_checkpoint(
+        monkeypatch, WaterClustering.create_from_files_and_restart, out, dat
+    )
+    assert len(read_results(out)[0]) > n_saved
+    wc = WaterClustering.create_from_files_and_restart(out, dat)
+    types, waterO, waterH1, waterH2 = read_results(out)
+    assert types == wc.water_type == reference.water_type
+    npt.assert_allclose(waterO, reference.waterO)
+    npt.assert_allclose(waterH1, reference.waterH1)
+    npt.assert_allclose(waterH2, reference.waterH2)
+
+
+def test_onlyO_with_hydrogens_and_restart_data_file(tmp_path):
+    Odata, H1, H2 = _load_cluster_dataset("set2")
+    wc = WaterClustering(30, restart_data_file=str(tmp_path / "data.dat"))
+    wc.single_clustering(Odata, H1, H2, whichH=["onlyO"])
+    assert wc.water_type == ["O_clust"] * 6
+
+
+def test_restart_onlyO_run(tmp_path, monkeypatch):
+    Odata, _, _ = _load_cluster_dataset("set2")
+    out, dat = _checkpointed_files(tmp_path)
+    wc = WaterClustering(30, output_file=out, restart_data_file=dat)
+    _run_until_first_checkpoint(
+        monkeypatch,
+        wc.multi_stage_reclustering,
+        Odata,
+        None,
+        None,
+        clustering_algorithm="HDBSCAN",
+        whichH=["onlyO"],
+    )
+    wc = WaterClustering.create_from_files_and_restart(out, dat)
+    assert wc.waterH1 == wc.waterH2 == []
+    assert [w["type"] for w in wc.water_clusters] == ["O_clust"] * 6
+    final = str(tmp_path / "final.dat")
+    wc.save_results(final)
+    assert read_results(final)[0] == ["O_clust"] * 6
+
+
+def test_new_run_discards_previous_results():
+    Odata, H1, H2 = _load_cluster_dataset("set2")
+    wc = WaterClustering(30)
+    wc.single_clustering(Odata, H1, H2)
+    first_types = list(wc.water_type)
+    wc.single_clustering(Odata, H1, H2)
+    assert wc.water_type == first_types
+
+
+def test_restart_cluster_keeps_loaded_waters(tmp_path, monkeypatch):
+    Odata, H1, H2 = _load_cluster_dataset("set2")
+    out, dat = _checkpointed_files(tmp_path)
+    wc = WaterClustering(30, output_file=out, restart_data_file=dat)
+    _run_until_first_checkpoint(
+        monkeypatch,
+        wc.multi_stage_reclustering,
+        Odata,
+        H1,
+        H2,
+        clustering_algorithm="HDBSCAN",
+    )
+    loaded_types, loaded_O, _, _ = read_results(out)
+    wc = WaterClustering(30)
+    wc.restart_cluster(out, dat)
+    assert len(wc.water_type) > len(loaded_types)
+    assert wc.water_type[: len(loaded_types)] == loaded_types
+    npt.assert_allclose(wc.waterO[: len(loaded_O)], loaded_O)
+
+
+@pytest.mark.parametrize("n_rows", [0, 1])
+def test_restart_cluster_with_empty_or_one_row_data(tmp_path, n_rows):
+    out, dat = _checkpointed_files(tmp_path)
+    wc = WaterClustering(10)
+    wc._water_type = ["FCW"]
+    wc._waterO, wc._waterH1, wc._waterH2 = [np.zeros(3)], [np.ones(3)], [-np.ones(3)]
+    wc.save_results(out)
+    # an empty file is what remains when the last water consumed all data
+    np.savetxt(dat, np.ones((n_rows, 9)))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        restarted = WaterClustering.create_from_files_and_restart(out, dat)
+    assert restarted.water_type == ["FCW"]
+    npt.assert_allclose(restarted.waterO, wc.waterO)
+    assert read_results(out)[0] == ["FCW"]

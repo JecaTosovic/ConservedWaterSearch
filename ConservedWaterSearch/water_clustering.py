@@ -290,6 +290,8 @@ class WaterClustering:
             hydrogen1_positions,
             hydrogen2_positions,
         )
+        # a fresh run starts without results; restart_cluster bypasses this
+        self._waterO, self._waterH1, self._waterH2, self._water_type = [], [], [], []
         self._scan_clustering_params(
             oxygen_positions, hydrogen1_positions, hydrogen2_positions
         )
@@ -499,7 +501,10 @@ class WaterClustering:
                 results with determined water coordinates.
         """
         if os.path.isfile(partial_data_file):
-            data: np.ndarray = np.loadtxt(partial_data_file)
+            with warnings.catch_warnings():
+                # the last water found can consume all data, leaving the file empty
+                warnings.filterwarnings("ignore", "loadtxt: input contained no data")
+                data: np.ndarray = np.loadtxt(partial_data_file, ndmin=2)
             if data.shape[1] == 3:
                 Odata: np.ndarray = data
                 H1: np.ndarray | None = None
@@ -516,10 +521,17 @@ class WaterClustering:
             self._water_type, self._waterO, self._waterH1, self._waterH2 = read_results(
                 partial_results_file
             )
+            if "onlyO" in self.water_types_to_find:
+                # onlyO waters have no hydrogens, as in a fresh run
+                self._waterH1, self._waterH2 = [], []
         else:
             msg = "partial results file not found"
             raise Exception(msg)
-        self.run(Odata, H1, H2)
+        if len(data) == 0:  # nothing left to cluster
+            return
+        # not self.run(), which would discard the results loaded above
+        self._check_data(Odata, H1, H2)
+        self._scan_clustering_params(Odata, H1, H2)
 
     def read_and_set_water_clust_options(self, file_name: str) -> None:
         """Reads clustering options from file.
@@ -602,6 +614,9 @@ class WaterClustering:
             class and restarts clustering
         """
         instance = cls(1)
+        # keep checkpointing to the files the run is resumed from
+        instance.output_file = partial_output
+        instance.restart_data_file = partial_data_file
         instance.restart_cluster(partial_output, partial_data_file)
         return instance
 
@@ -813,7 +828,8 @@ class WaterClustering:
                 )
                 raise ValueError(msg)
         if self.output_file is not None:
-            self._save_clustering_options(self.output_file)
+            # rewrites the options and re-appends waters loaded by a restart
+            self.save_results(self.output_file)
         for wt in self.water_types_to_find:
             found: bool = False if len(Odata) < self.nsnaps else True
             while found:
@@ -895,10 +911,7 @@ class WaterClustering:
                             plt.close(ff)
                         if len(waters) > 0:
                             found = True
-                            if wt == "onlyO":
-                                Odata, _, _ = self._delete_data(idcs, Odata)
-                            else:
-                                Odata, H1, H2 = self._delete_data(idcs, Odata, H1, H2)
+                            Odata, H1, H2 = self._delete_data(idcs, Odata, H1, H2)
                             self._add_water_solutions(waters)
                             if self.restart_data_file is not None:
                                 self._save_intermediate_data(Odata, H1, H2)
