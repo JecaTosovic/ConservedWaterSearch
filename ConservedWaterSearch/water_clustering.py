@@ -21,6 +21,8 @@ except ImportError:
 if TYPE_CHECKING:
     pass
 
+import hashlib
+import math
 import numbers
 import os
 import shutil
@@ -137,10 +139,14 @@ class WaterClustering:
                 approach. Defaults to False.
             min_samples (list[int], optional): List of minimum samples
                 for OPTICS or HDBSCAN, each between 2 and ``nsnaps``. If
-                ``None`` following range is used
-                ``[max(int(0.25 * nsnaps), 2), nsnaps]``. For single
-                clustering users should provide a single integer between
-                2 and ``nsnaps``. Defaults to None.
+                ``None`` values from ``nsnaps`` down to
+                ``max(int(0.25 * nsnaps), 2)`` are used: every integer
+                when that range holds 30 or fewer, otherwise every
+                ``ceil(n / 30)``-th value counted from ``nsnaps``, where
+                ``n`` is the number of integers in the range, so that at
+                most 30 values are tried. For single clustering users
+                should provide a single integer between 2 and ``nsnaps``.
+                Defaults to None.
             xis (tuple[float], optional): List or tuple of xis for OPTICS
                 clustering. This is ignored for HDBSCAN. Defaults to
                 (0.1, 0.05, 0.01, 0.005, 0.001, 0.0005, 0.0001,
@@ -233,7 +239,9 @@ class WaterClustering:
         self.restart_after_find = restart_after_found
         if min_samples is None:
             # nsnaps=1 has no grid, but is used as a placeholder before restart_cluster
-            self.min_samples = self._check_and_setup_MSRC(0.25, 1) if nsnaps > 1 else []
+            self.min_samples = (
+                self._check_and_setup_MSRC(0.25, None) if nsnaps > 1 else []
+            )
         else:
             self.min_samples = min_samples
             self._check_min_samples()
@@ -305,7 +313,7 @@ class WaterClustering:
         H2: np.ndarray | None,
         clustering_algorithm: str = "OPTICS",
         lower_minsamp_pct: float = 0.25,
-        every_minsamp: int = 1,
+        every_minsamp: int | None = None,
         xis: list[float] | None = None,
         whichH: list[str] | None = None,
     ) -> None:
@@ -334,10 +342,14 @@ class WaterClustering:
                 to ``lower_minsamp_pct`` times ``nsnaps``; values below 2
                 are skipped.
                 Defaults to 0.25.
-            every_minsamp (int, optional): Step for sampling of minsamp
-                in range from ``nsnaps`` to ``lower_minsamp_pct`` times
-                ``nsnaps``. If 1 uses all integer values in range.
-                Defaults to 1.
+            every_minsamp (int | None, optional): Step for sampling of
+                minsamp in range from ``nsnaps`` to ``lower_minsamp_pct``
+                times ``nsnaps``. If 1 uses all integer values in range.
+                If ``None`` the step grows with ``nsnaps`` so that at
+                most 30 values are tried, counted down from ``nsnaps``:
+                all integer values while the range holds 30 or fewer,
+                otherwise every ``ceil(n / 30)``-th value, where ``n`` is
+                the number of integers in the range. Defaults to None.
             xis (list[float], optional): List of xis for OPTICS
                 clustering. This is ignored for HDBSCAN. Defaults to
                 [ 0.1, 0.05, 0.01, 0.005, 0.001, 0.0005, 0.0001, 0.00001].
@@ -365,7 +377,7 @@ class WaterClustering:
         H2: np.ndarray | None,
         clustering_algorithm: str = "OPTICS",
         lower_minsamp_pct: float = 0.25,
-        every_minsamp: int = 1,
+        every_minsamp: int | None = None,
         xis: list[float] | None = None,
         whichH: list[str] | None = None,
     ) -> None:
@@ -394,10 +406,14 @@ class WaterClustering:
                 to ``lower_minsamp_pct`` times ``nsnaps``; values below 2
                 are skipped.
                 Defaults to 0.25.
-            every_minsamp (int, optional): Step for sampling of minsamp
-                in range from ``nsnaps`` to ``lower_minsamp_pct`` times
-                ``nsnaps``. If 1 uses all integer values in range.
-                Defaults to 1.
+            every_minsamp (int | None, optional): Step for sampling of
+                minsamp in range from ``nsnaps`` to ``lower_minsamp_pct``
+                times ``nsnaps``. If 1 uses all integer values in range.
+                If ``None`` the step grows with ``nsnaps`` so that at
+                most 30 values are tried, counted down from ``nsnaps``:
+                all integer values while the range holds 30 or fewer,
+                otherwise every ``ceil(n / 30)``-th value, where ``n`` is
+                the number of integers in the range. Defaults to None.
             xis (list[float], optional): List of xis for OPTICS
                 clustering. This is ignored for HDBSCAN. Defaults to
                 [ 0.1, 0.05, 0.01, 0.005, 0.001, 0.0005, 0.0001,
@@ -860,6 +876,9 @@ class WaterClustering:
         if self.output_file is not None:
             # rewrites the options and re-appends waters loaded by a restart
             self.save_results(self.output_file)
+        # digests of (orientations, water types) whose analysis found no water;
+        # options can change between scans, so each scan starts empty
+        self._failed_analyses: set[tuple[bytes, tuple]] = set()
         # fixed ranking whatever the user's order: a site that is FCW must not be
         # taken by a looser WCW or HCW test first
         for wt in [
@@ -1018,6 +1037,17 @@ class WaterClustering:
                 if "onlyO" not in self.water_types_to_find:
                     # Construct array of hydrogen orientations
                     orientations = np.vstack([H1[mask], H2[mask]])
+                    # the analysis is deterministic and its options fixed for a
+                    # scan, so the same orientations fail again for this type;
+                    # debugH and verbose still analyse (and report) every one
+                    failed_key = (
+                        hashlib.sha256(orientations.tobytes()).digest(),
+                        tuple(whichH),
+                    )
+                    if failed_key in self._failed_analyses and not (
+                        self.debugH or self.verbose
+                    ):
+                        continue
                     # Analyse clustering with hydrogen orientation analysis
                     # and more debug stuff
                     hyd = hydrogen_orientation_analysis(
@@ -1064,6 +1094,8 @@ class WaterClustering:
                             plt.show()
                         if self.restart_after_find:
                             return waters, idcs
+                    else:
+                        self._failed_analyses.add(failed_key)
                 else:
                     water = [O_center, "O_clust"]
                     waters.append(water)
@@ -1224,15 +1256,19 @@ class WaterClustering:
         if lower_minsamp_pct > 1.0000001 or lower_minsamp_pct < 0:
             msg = "lower_misamp_pct must be between 0 and 1"
             raise ValueError(msg)
-        if not _is_int(every_minsamp):
+        lowest = int(self.nsnaps * lower_minsamp_pct)
+        if every_minsamp is None:
+            # at most 30 fits whatever nsnaps; every value while 30 or fewer
+            every_minsamp = max(math.ceil((self.nsnaps - lowest + 1) / 30), 1)
+            # count down from nsnaps, so the grid still starts there
+            lowest += (self.nsnaps - lowest) % every_minsamp
+        elif not _is_int(every_minsamp):
             msg = "every_minsamp must be integer"
             raise TypeError(msg)
-        if every_minsamp <= 0 or every_minsamp > self.nsnaps:
+        elif every_minsamp <= 0 or every_minsamp > self.nsnaps:
             msg = "every_minsamp must be  0<every_minsamp<=nsnaps"
             raise ValueError(msg)
-        grid = range(
-            int(self.nsnaps * lower_minsamp_pct), self.nsnaps + 1, every_minsamp
-        )
+        grid = range(lowest, self.nsnaps + 1, every_minsamp)
         # OPTICS rejects min_samples below 2
         minsamps: list = [i for i in reversed(grid) if i >= 2]
         if not minsamps:
