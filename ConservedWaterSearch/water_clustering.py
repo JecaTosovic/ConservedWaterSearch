@@ -232,8 +232,8 @@ class WaterClustering:
         self.water_types_to_find = water_types_to_find
         self.restart_after_find = restart_after_found
         if min_samples is None:
-            # empty for nsnaps=1, e.g. a placeholder before restart_cluster
-            self.min_samples = self._check_and_setup_MSRC(0.25, 1)
+            # nsnaps=1 has no grid, but is used as a placeholder before restart_cluster
+            self.min_samples = self._check_and_setup_MSRC(0.25, 1) if nsnaps > 1 else []
         else:
             self.min_samples = min_samples
             self._check_min_samples()
@@ -544,6 +544,8 @@ class WaterClustering:
             raise FileNotFoundError(msg)
         if os.path.isfile(partial_results_file):
             self.read_and_set_water_clust_options(partial_results_file)
+            # checked before the results loaded below replace the current ones
+            Odata, H1, H2 = self._check_data(Odata, H1, H2)
             self._water_type, self._waterO, self._waterH1, self._waterH2 = read_results(
                 partial_results_file
             )
@@ -554,7 +556,6 @@ class WaterClustering:
             msg = "partial results file not found"
             raise FileNotFoundError(msg)
         # not self.run(), which would discard the results loaded above
-        Odata, H1, H2 = self._check_data(Odata, H1, H2)
         self._scan_clustering_params(Odata, H1, H2)
 
     def read_and_set_water_clust_options(self, file_name: str) -> None:
@@ -576,7 +577,7 @@ class WaterClustering:
                 self.water_types_to_find = tuple([i for i in lines[2].split(" ")])
                 self.restart_after_find = lines[3] == "True"
                 # older versions saved grids down to 1 or 0, which OPTICS rejects
-                self.min_samples = [int(i) for i in lines[4].split(" ") if int(i) >= 2]
+                self.min_samples = [int(i) for i in lines[4].split() if int(i) >= 2]
                 self.xis = tuple([float(i) for i in lines[5].split(" ")])
                 self.numbpct_oxygen = float(lines[6])
                 self.normalize_orientations = lines[7] == "True"
@@ -845,13 +846,6 @@ class WaterClustering:
         H2=None,
     ):
         # checked here because restarts from saved options skip the constructor checks
-        if len(self.min_samples) == 0:
-            msg = (
-                f"no min_samples of 2 or more to cluster with for nsnaps={self.nsnaps};"
-                " use more snapshots, a higher lower_minsamp_pct or a lower"
-                " every_minsamp"
-            )
-            raise ValueError(msg)
         if self.clustering_algorithm == "HDBSCAN_GPU":
             if CUML_HDBSCAN is None:
                 msg = "HDBSCAN_GPU requires cuML (RAPIDS), see installation docs"
@@ -1206,7 +1200,7 @@ class WaterClustering:
         elif not _is_int(minsamp):
             msg = "minsamp must be an int"
             raise TypeError(msg)
-        elif not 2 <= minsamp <= self.nsnaps:
+        if not 2 <= minsamp <= self.nsnaps:
             msg = f"minsamp must be between 2 and nsnaps={self.nsnaps}, got {minsamp}"
             raise ValueError(msg)
         if xis is None:
@@ -1232,8 +1226,15 @@ class WaterClustering:
         grid = range(
             int(self.nsnaps * lower_minsamp_pct), self.nsnaps + 1, every_minsamp
         )
-        # OPTICS rejects min_samples below 2; an empty grid is reported at run time
-        return [i for i in reversed(grid) if i >= 2]
+        # OPTICS rejects min_samples below 2
+        minsamps: list = [i for i in reversed(grid) if i >= 2]
+        if not minsamps:
+            msg = (
+                f"no min_samples of 2 or more in range({grid.start}, {grid.stop},"
+                f" {grid.step}); raise lower_minsamp_pct or lower every_minsamp"
+            )
+            raise ValueError(msg)
+        return minsamps
 
     def _check_data(self, Odata, H1, H2):
         if (H1 is None or H2 is None) and "onlyO" not in self.water_types_to_find:
@@ -1257,6 +1258,12 @@ class WaterClustering:
             data.append(array)
         if len({len(array) for array in data if array is not None}) > 1:
             msg = "Odata, H1 and H2 have to be of same length"
+            raise ValueError(msg)
+        # no grid is only a problem when enough data is left to cluster
+        if len(self.min_samples) == 0 and len(data[0]) >= self.nsnaps:
+            msg = (
+                f"no min_samples of 2 or more to cluster with for nsnaps={self.nsnaps}"
+            )
             raise ValueError(msg)
         return data
 

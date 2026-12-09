@@ -702,6 +702,53 @@ def test_run_with_one_snapshot_reports_empty_grid():
         wc.run(data, data, data)
 
 
+def test_empty_grid_round_trip(tmp_path):
+    path = str(tmp_path / "results.dat")
+    WaterClustering(1).save_results(path)
+    wc = WaterClustering.create_from_file(path)
+    assert wc.nsnaps == 1
+    assert wc.min_samples == []
+
+
+def test_rejected_grid_keeps_earlier_results():
+    Odata, H1, H2 = _load_cluster_dataset("set2")
+    wc = WaterClustering(30)
+    wc.single_clustering(Odata, H1, H2, clustering_algorithm="HDBSCAN")
+    types = list(wc.water_type)
+    assert types
+    for method in ("multi_stage_reclustering", "quick_multi_stage_reclustering"):
+        with pytest.raises(ValueError, match="no min_samples of 2 or more in range"):
+            getattr(wc, method)(Odata, H1, H2, lower_minsamp_pct=0.05, every_minsamp=30)
+        assert wc.water_type == types
+        assert wc.min_samples == [24]
+
+
+def test_empty_grid_checked_before_results_change(tmp_path):
+    out, dat = _checkpointed_files(tmp_path)
+    saved = WaterClustering(1)
+    saved._water_type, saved._waterO = ["FCW"], [np.zeros(3)]
+    saved._waterH1, saved._waterH2 = [np.ones(3)], [-np.ones(3)]
+    saved.save_results(out)
+    # nothing left to cluster, so no grid is needed
+    np.savetxt(dat, np.ones((0, 9)))
+    assert WaterClustering.create_from_files_and_restart(out, dat).water_type == ["FCW"]
+    np.savetxt(dat, np.ones((1, 9)))
+    wc = WaterClustering(1)
+    with pytest.raises(ValueError, match="no min_samples of 2 or more to cluster"):
+        wc.restart_cluster(out, dat)
+    assert wc.water_type == []
+    data = np.ones((1, 3))
+    with pytest.raises(ValueError, match="no min_samples of 2 or more to cluster"):
+        saved.run(data, data, data)
+    assert saved.water_type == ["FCW"]
+
+
+def test_single_clustering_default_minsamp_checked_against_nsnaps():
+    data = np.zeros((1, 3))
+    with pytest.raises(ValueError, match="minsamp must be between 2 and nsnaps=1"):
+        WaterClustering(1).single_clustering(data, data, data)
+
+
 def test_constructor_accepts_iterable_min_samples():
     Odata, H1, H2 = _load_cluster_dataset("set2")
     results = []
