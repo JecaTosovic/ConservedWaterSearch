@@ -7,6 +7,7 @@ import pytest
 
 from ConservedWaterSearch.utils import (
     _append_new_result,
+    _check_mpl_installation,
     get_orientations_from_positions,
     read_results,
     visualise_nglview,
@@ -169,5 +170,42 @@ def test_visualise_nglview_oxygen_only():
 def test_get_orientations_from_positions_wrong_length():
     coordsO = np.zeros((2, 3))
     coordsH = np.zeros((3, 3))
-    with pytest.raises(Exception, match="Hydrogen array of wrong length"):
+    with pytest.raises(ValueError, match="Hydrogen array of wrong length"):
         get_orientations_from_positions(coordsO, coordsH)
+
+
+def test_get_orientations_from_positions_accepts_lists():
+    Odata, H1, H2 = get_orientations_from_positions(
+        [[0.0, 0.0, 0.0]], [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
+    )
+    npt.assert_allclose(Odata, [[0.0, 0.0, 0.0]])
+    npt.assert_allclose(H1, [[1.0, 0.0, 0.0]])
+    npt.assert_allclose(H2, [[0.0, 1.0, 0.0]])
+
+
+def test_get_orientations_from_positions_zero_length_bond():
+    coordsO = np.zeros((1, 3))
+    coordsH = np.asarray([[1.0, 0.0, 0.0], [0.0, 0.0, 0.0]])
+    with pytest.raises(ValueError, match="zero-length HO bond"):
+        get_orientations_from_positions(coordsO, coordsH)
+
+
+def test_read_results_short_file(tmp_path):
+    path = tmp_path / "short.dat"
+    path.write_text("10\nOPTICS\n")
+    with pytest.raises(ValueError, match=r"short\.dat is not a results file"):
+        read_results(str(path))
+
+
+@pytest.mark.parametrize(
+    ("module_attr", "call"),
+    [
+        ("plt", _check_mpl_installation),
+        ("pymol", lambda: visualise_pymol([], [], [], [], lunch_pymol=False)),
+        ("ngl", lambda: visualise_nglview([], [], [], [])),
+    ],
+)
+def test_missing_optional_dependency(monkeypatch, module_attr, call):
+    monkeypatch.setattr(f"ConservedWaterSearch.utils.{module_attr}", None)
+    with pytest.raises(ImportError, match="install"):
+        call()

@@ -581,7 +581,8 @@ def test_save_results_writes_through_symlink(tmp_path):
     target.write_text("old\n")
     link = tmp_path / "results.dat"
     try:
-        link.symlink_to(target)
+        # relative, so it resolves against the link's directory, not the cwd
+        link.symlink_to("scratch/results.dat")
     except (OSError, NotImplementedError):
         pytest.skip("symlinks not supported")
     wc = _write_one_water_results(str(link), onlyO=False)
@@ -594,7 +595,192 @@ def test_save_results_writes_through_symlink(tmp_path):
 def test_save_results_keeps_file_mode(tmp_path):
     out = tmp_path / "results.dat"
     out.write_text("old\n")
-    out.chmod(0o600)
+    # a mode no umask produces for a new file
+    out.chmod(0o750)
     wc = _write_one_water_results(str(out), onlyO=False)
-    assert out.stat().st_mode & 0o777 == 0o600
+    assert out.stat().st_mode & 0o777 == 0o750
     assert read_results(str(out))[0] == wc.water_type
+
+
+@pytest.mark.skipif(
+    os.name != "posix" or os.geteuid() == 0,
+    reason="POSIX file modes; root may write read-only files",
+)
+def test_read_only_results_file_is_kept(tmp_path):
+    Odata, H1, H2 = _load_cluster_dataset("set2")
+    out = tmp_path / "results.dat"
+    out.write_text("old\n")
+    out.chmod(0o444)
+    with pytest.raises(PermissionError, match=r"results\.dat is not writable"):
+        _write_one_water_results(str(out), onlyO=False)
+    wc = WaterClustering(30, output_file=str(out))
+    with pytest.raises(PermissionError, match=r"results\.dat is not writable"):
+        wc.multi_stage_reclustering(Odata, H1, H2, clustering_algorithm="HDBSCAN")
+    assert out.read_text() == "old\n"
+    assert os.listdir(tmp_path) == ["results.dat"]
+
+
+def test_scalar_xis_are_wrapped():
+    wc = WaterClustering(10, xis=0.05, xiFCW=0.03, xiHCW=0.05, xiWCW=0.001)
+    assert (wc.xis, wc.xiFCW, wc.xiHCW, wc.xiWCW) == (
+        (0.05,),
+        (0.03,),
+        (0.05,),
+        (0.001,),
+    )
+
+
+@pytest.mark.parametrize("algorithm", ["OPTICS", "HDBSCAN"])
+def test_few_snapshots_keep_min_samples_at_least_two(algorithm):
+    Odata, H1, H2 = _load_cluster_dataset("set2")
+    n_rows = 4 * N_WATERS  # rows are ordered by snapshot: first 4 snapshots
+    wc = WaterClustering(4)
+    assert min(wc.min_samples) >= 2
+    wc.multi_stage_reclustering(
+        Odata[:n_rows], H1[:n_rows], H2[:n_rows], clustering_algorithm=algorithm
+    )
+    assert min(wc.min_samples) >= 2
+
+
+def test_nsnaps_accepts_numpy_integer():
+    wc = WaterClustering(np.int64(10))
+    assert wc.nsnaps == 10
+    assert type(wc.nsnaps) is int
+
+
+@pytest.mark.parametrize(
+    ("nsnaps", "error"),
+    [
+        (True, TypeError),
+        (10.0, TypeError),
+        ("10", TypeError),
+        (0, ValueError),
+        (1, ValueError),
+    ],
+)
+def test_invalid_nsnaps(nsnaps, error):
+    with pytest.raises(error, match="nsnaps must be"):
+        WaterClustering(nsnaps)
+
+
+@pytest.mark.parametrize(
+    "method",
+    ["single_clustering", "multi_stage_reclustering", "quick_multi_stage_reclustering"],
+)
+def test_run_methods_accept_single_water_type_string(method):
+    Odata, _, _ = _load_cluster_dataset("set2")
+    wc = WaterClustering(30)
+    getattr(wc, method)(
+        Odata, None, None, clustering_algorithm="HDBSCAN", whichH="onlyO"
+    )
+    assert wc.water_types_to_find == ("onlyO",)
+    assert wc.water_type == ["O_clust"] * 6
+
+
+def test_run_accepts_lists():
+    Odata, H1, H2 = _load_cluster_dataset("set2")
+    reference = WaterClustering(30)
+    reference.single_clustering(Odata, H1, H2, clustering_algorithm="HDBSCAN")
+    wc = WaterClustering(30)
+    wc.single_clustering(
+        Odata.tolist(), H1.tolist(), H2.tolist(), clustering_algorithm="HDBSCAN"
+    )
+    assert wc.water_type == reference.water_type
+    npt.assert_allclose(wc.waterO, reference.waterO)
+    npt.assert_allclose(wc.waterH1, reference.waterH1)
+    npt.assert_allclose(wc.waterH2, reference.waterH2)
+
+
+_GOOD = np.zeros((10, 3))
+
+
+@pytest.mark.parametrize(
+    ("Odata", "H1", "H2", "match"),
+    [
+        (np.zeros((10, 2)), _GOOD, _GOOD, r"Odata must have shape \(N, 3\)"),
+        (np.zeros(30), _GOOD, _GOOD, r"Odata must have shape \(N, 3\)"),
+        (_GOOD, np.zeros((10, 3, 1)), _GOOD, r"H1 must have shape \(N, 3\)"),
+        (_GOOD, _GOOD, np.zeros((10, 4)), r"H2 must have shape \(N, 3\)"),
+        (_GOOD, _GOOD, np.zeros((9, 3)), "same length"),
+        (_GOOD, None, _GOOD, "H1 and H2 have to be provided"),
+    ],
+)
+def test_run_rejects_bad_data(Odata, H1, H2, match):
+    with pytest.raises(ValueError, match=match):
+        WaterClustering(10).run(Odata, H1, H2)
+
+
+def test_constructor_wraps_single_min_samples():
+    assert WaterClustering(10, min_samples=5).min_samples == [5]
+    assert WaterClustering(10, min_samples=np.int64(5)).min_samples == [5]
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "error", "match"),
+    [
+        ({"clustering_algorithm": "KMEANS"}, ValueError, "clustering algorithm"),
+        ({"water_types_to_find": ["XCW"]}, ValueError, "whichH supports"),
+        ({"water_types_to_find": ["onlyO", "FCW"]}, ValueError, "onlyO cannot"),
+        ({"xis": [1]}, TypeError, "xis must contain floats"),
+        ({"xis": [1.5]}, ValueError, "xis should be between 0 and 1"),
+        ({"min_samples": []}, ValueError, "min_samples must not be empty"),
+        ({"min_samples": "5"}, TypeError, "min_samples must be an integer or a list"),
+        ({"min_samples": [1]}, ValueError, "min_samples must be between 2 and"),
+        ({"min_samples": [5, 11]}, ValueError, "min_samples must be between 2 and"),
+        ({"min_samples": [5.0]}, TypeError, "min_samples must contain integers"),
+        ({"min_samples": [True]}, TypeError, "min_samples must contain integers"),
+    ],
+)
+def test_constructor_rejects_invalid_options(kwargs, error, match):
+    with pytest.raises(error, match=match):
+        WaterClustering(10, **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("method", "kwargs", "error", "match"),
+    [
+        ("single_clustering", {"minsamp": 5.0}, TypeError, "minsamp must be an int"),
+        ("single_clustering", {"minsamp": 1}, ValueError, "minsamp must be between 2"),
+        ("single_clustering", {"minsamp": 11}, ValueError, "minsamp must be between"),
+        ("single_clustering", {"xi": 1}, TypeError, "xi must be a float"),
+        ("single_clustering", {"xi": 1.5}, ValueError, "xis should be between"),
+        ("single_clustering", {"whichH": "XCW"}, ValueError, "whichH supports"),
+        (
+            "multi_stage_reclustering",
+            {"lower_minsamp_pct": 2.0},
+            ValueError,
+            "lower_misamp_pct must be between",
+        ),
+        (
+            "multi_stage_reclustering",
+            {"every_minsamp": 1.0},
+            TypeError,
+            "every_minsamp must be integer",
+        ),
+        (
+            "quick_multi_stage_reclustering",
+            {"every_minsamp": 11},
+            ValueError,
+            "every_minsamp must be",
+        ),
+        (
+            "quick_multi_stage_reclustering",
+            {"lower_minsamp_pct": 0.15, "every_minsamp": 10},
+            ValueError,
+            "no min_samples of 2 or more",
+        ),
+    ],
+)
+def test_run_methods_reject_invalid_options(method, kwargs, error, match):
+    with pytest.raises(error, match=match):
+        getattr(WaterClustering(10), method)(_GOOD, _GOOD, _GOOD, **kwargs)
+
+
+def test_restart_cluster_missing_files(tmp_path):
+    out, dat = _checkpointed_files(tmp_path)
+    wc = WaterClustering(10)
+    with pytest.raises(FileNotFoundError, match="data file not found"):
+        wc.restart_cluster(out, dat)
+    np.savetxt(dat, np.ones((1, 9)))
+    with pytest.raises(FileNotFoundError, match="partial results file not found"):
+        wc.restart_cluster(out, dat)

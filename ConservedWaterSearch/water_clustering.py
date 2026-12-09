@@ -21,6 +21,7 @@ except ImportError:
 if TYPE_CHECKING:
     pass
 
+import numbers
 import os
 import shutil
 import warnings
@@ -38,6 +39,11 @@ from ConservedWaterSearch.utils import (
     visualise_nglview,
     visualise_pymol,
 )
+
+
+def _is_int(value) -> bool:
+    # bool is an Integral, but never a valid count
+    return isinstance(value, numbers.Integral) and not isinstance(value, bool)
 
 
 class WaterClustering:
@@ -115,7 +121,7 @@ class WaterClustering:
 
         Args:
             nsnaps (int): Number of trajectory snapshots related to
-                the data set.
+                the data set. Must be at least 2.
             clustering_algorithm (str, optional): Options are "OPTICS",
                 "HDBSCAN" or "HDBSCAN_GPU" (HDBSCAN on GPU via cuML).
                 OPTICS provides slightly better results, but is also
@@ -129,10 +135,11 @@ class WaterClustering:
                 give the quick version of multi-stage reclustering
                 approach. Defaults to False.
             min_samples (list[int], optional): List of minimum samples
-                for OPTICS or HDBSCAN. If ``None`` following range is
-                used ``[int(0.25 * nsnaps), nsnaps]`` is used. For single
+                for OPTICS or HDBSCAN, each between 2 and ``nsnaps``. If
+                ``None`` following range is used
+                ``[max(int(0.25 * nsnaps), 2), nsnaps]``. For single
                 clustering users should provide a single integer between
-                0 and ``nsnaps`` in a list. Defaults to None.
+                2 and ``nsnaps``. Defaults to None.
             xis (tuple[float], optional): List or tuple of xis for OPTICS
                 clustering. This is ignored for HDBSCAN. Defaults to
                 (0.1, 0.05, 0.01, 0.005, 0.001, 0.0005, 0.0001,
@@ -207,28 +214,19 @@ class WaterClustering:
                 ``output_file`` have to be provided for clustering
                 restarting. Defaults to None.
         """
-        if not isinstance(water_types_to_find, (tuple, list)):
-            if isinstance(water_types_to_find, str):
-                water_types_to_find = (water_types_to_find,)
-        if not isinstance(xis, (tuple, list)):
-            if isinstance(xis, float):
-                xis = tuple(xis)
-        if not isinstance(xiFCW, (tuple, list)):
-            if isinstance(xiFCW, float):
-                xiFCW = tuple(xiFCW)
-        if not isinstance(xiHCW, (tuple, list)):
-            if isinstance(xiHCW, float):
-                xiHCW = tuple(xiHCW)
-        if not isinstance(xiWCW, (tuple, list)):
-            if isinstance(xiWCW, float):
-                xiWCW = tuple(xiWCW)
-        if nsnaps <= 0:
-            msg = f"nsnaps must be positive {nsnaps}"
-            raise Exception(msg)
-        if not isinstance(nsnaps, int):
+        if isinstance(xiFCW, float):
+            xiFCW = (xiFCW,)
+        if isinstance(xiHCW, float):
+            xiHCW = (xiHCW,)
+        if isinstance(xiWCW, float):
+            xiWCW = (xiWCW,)
+        if not _is_int(nsnaps):
             msg = f"nsnaps must be an integer, but its {type(nsnaps)}"
-            raise Exception(msg)
-        self.nsnaps: int = nsnaps
+            raise TypeError(msg)
+        if nsnaps < 2:
+            msg = f"nsnaps must be at least 2, got {nsnaps}"
+            raise ValueError(msg)
+        self.nsnaps: int = int(nsnaps)
         self.clustering_algorithm = clustering_algorithm
         self.water_types_to_find = water_types_to_find
         self.restart_after_find = restart_after_found
@@ -286,7 +284,7 @@ class WaterClustering:
             hydrogen1_positions (np.ndarray): Hydrogen 1 orientations.
             hydrogen2_positions (np.ndarray): Hydrogen 2 orientations.
         """
-        self._check_data(
+        oxygen_positions, hydrogen1_positions, hydrogen2_positions = self._check_data(
             oxygen_positions,
             hydrogen1_positions,
             hydrogen2_positions,
@@ -330,7 +328,8 @@ class WaterClustering:
                 slightly slower. Defaults to "OPTICS".
             lower_minsamp_pct (float, optional): Lowest minsamp value
                 used for clustering. The range is from ``nsnaps``
-                to ``lower_minsamp_pct`` times ``nsnaps``.
+                to ``lower_minsamp_pct`` times ``nsnaps``; values below 2
+                are skipped.
                 Defaults to 0.25.
             every_minsamp (int, optional): Step for sampling of minsamp
                 in range from ``nsnaps`` to ``lower_minsamp_pct`` times
@@ -389,7 +388,8 @@ class WaterClustering:
                 slightly slower. Defaults to "OPTICS".
             lower_minsamp_pct (float, optional): Lowest minsamp value
                 used for clustering. The range is from ``nsnaps``
-                to ``lower_minsamp_pct`` times ``nsnaps``.
+                to ``lower_minsamp_pct`` times ``nsnaps``; values below 2
+                are skipped.
                 Defaults to 0.25.
             every_minsamp (int, optional): Step for sampling of minsamp
                 in range from ``nsnaps`` to ``lower_minsamp_pct`` times
@@ -444,7 +444,8 @@ class WaterClustering:
                 slightly slower. Defaults to "OPTICS".
             minsamp (int | None, optional): Minimum samples parameter
                 for OPTICS or HDBSCAN. If None ``numbpct_oxygen`` *
-                ``nsnaps`` is used. Defaults to None.
+                ``nsnaps`` (at least 2) is used. Must be between 2 and
+                ``nsnaps``. Defaults to None.
             xi (float | None, optional): Xi value for OPTICS. If
                 ``None`` value of 0.05 is used. If
                 ``clustering_algorithm`` is HDBSCAN its ignored.
@@ -476,6 +477,10 @@ class WaterClustering:
         # write next to the target and swap, so a failed write keeps the old file;
         # resolve symlinks so the link keeps pointing at the new content
         file_name = os.path.realpath(file_name)
+        # os.replace only needs a writable directory, so it would bypass this
+        if os.path.exists(file_name) and not os.access(file_name, os.W_OK):
+            msg = f"results file {file_name} is not writable"
+            raise PermissionError(msg)
         tmp_name = f"{file_name}.tmp"
         try:
             self._save_clustering_options(tmp_name)
@@ -533,7 +538,7 @@ class WaterClustering:
                 H2 = data[:, 6:9]
         else:
             msg = "data file not found"
-            raise Exception(msg)
+            raise FileNotFoundError(msg)
         if os.path.isfile(partial_results_file):
             self.read_and_set_water_clust_options(partial_results_file)
             self._water_type, self._waterO, self._waterH1, self._waterH2 = read_results(
@@ -544,9 +549,9 @@ class WaterClustering:
                 self._waterH1, self._waterH2 = [], []
         else:
             msg = "partial results file not found"
-            raise Exception(msg)
+            raise FileNotFoundError(msg)
         # not self.run(), which would discard the results loaded above
-        self._check_data(Odata, H1, H2)
+        Odata, H1, H2 = self._check_data(Odata, H1, H2)
         self._scan_clustering_params(Odata, H1, H2)
 
     def read_and_set_water_clust_options(self, file_name: str) -> None:
@@ -609,7 +614,7 @@ class WaterClustering:
             creates an instance of :py:class:`WaterClustering`
             class by reading options from a file.
         """
-        instance = cls(1)
+        instance = cls(2)
         instance.read_and_set_water_clust_options(file_name)
         return instance
 
@@ -633,7 +638,7 @@ class WaterClustering:
             creates an instance of :py:class:`WaterClustering`
             class and restarts clustering
         """
-        instance = cls(1)
+        instance = cls(2)
         # keep checkpointing to the files the run is resumed from
         instance.output_file = partial_output
         instance.restart_data_file = partial_data_file
@@ -1131,69 +1136,91 @@ class WaterClustering:
     def _check_cls_alg_and_whichH(self):
         if self.clustering_algorithm not in ("OPTICS", "HDBSCAN", "HDBSCAN_GPU"):
             msg = "clustering algorithm must be OPTICS, HDBSCAN or HDBSCAN_GPU"
-            raise Exception(msg)
+            raise ValueError(msg)
+        # a single water type, xi or min_samples may be given without a sequence
+        if isinstance(self.water_types_to_find, str):
+            self.water_types_to_find = (self.water_types_to_find,)
+        if isinstance(self.xis, float):
+            self.xis = (self.xis,)
+        if _is_int(self.min_samples):
+            self.min_samples = [self.min_samples]
         for i in self.water_types_to_find:
             if i not in ["FCW", "HCW", "WCW", "onlyO"]:
                 msg = (
                     "whichH supports onlyO or any combination of FCW, HCW and WCW"
                     f" given option is invalid {i}"
                 )
-                raise Exception(msg)
+                raise ValueError(msg)
         if "onlyO" in self.water_types_to_find and len(self.water_types_to_find) > 1:
             msg = "onlyO cannot be used with other water types"
-            raise Exception(msg)
+            raise ValueError(msg)
         if self.clustering_algorithm == "OPTICS":
             for i in self.xis:
                 if not isinstance(i, float):
                     msg = "xis must contain floats"
-                    raise Exception(msg)
+                    raise TypeError(msg)
                 if i > 1 or i < 0:
                     msg = "xis should be between 0 and 1"
-                    raise Exception(msg)
+                    raise ValueError(msg)
         else:  # HDBSCAN variants have no xi
             self.xis = [0.0]
+        if not isinstance(self.min_samples, (list, tuple, np.ndarray)):
+            msg = f"min_samples must be an integer or a list, got {self.min_samples!r}"
+            raise TypeError(msg)
+        if len(self.min_samples) == 0:
+            msg = "min_samples must not be empty"
+            raise ValueError(msg)
+        for i in self.min_samples:
+            if not _is_int(i):
+                msg = f"min_samples must contain integers, got {i!r}"
+                raise TypeError(msg)
+            if not 2 <= i <= self.nsnaps:
+                msg = f"min_samples must be between 2 and nsnaps={self.nsnaps}, got {i}"
+                raise ValueError(msg)
         # sort min_samples in descending order
         if len(self.min_samples) > 1:
             self.min_samples = sorted(self.min_samples, reverse=True)
 
     def _check_and_setup_single(self, xis, minsamp):
         if minsamp is None:
-            minsamp = int(self.numbpct_oxygen * self.nsnaps)
-        elif not isinstance(minsamp, int):
+            minsamp = max(int(self.numbpct_oxygen * self.nsnaps), 2)
+        elif not _is_int(minsamp):
             msg = "minsamp must be an int"
-            raise Exception(msg)
-        elif minsamp > self.nsnaps or minsamp <= 0:
-            msg = "minsamp must be between 0 and nsnaps"
-            raise Exception(msg)
+            raise TypeError(msg)
+        elif not 2 <= minsamp <= self.nsnaps:
+            msg = f"minsamp must be between 2 and nsnaps={self.nsnaps}, got {minsamp}"
+            raise ValueError(msg)
         if xis is None:
             xis = 0.05
         elif not isinstance(xis, float):
             msg = "xi must be a float"
-            raise Exception(msg)
+            raise TypeError(msg)
         elif xis < 0 or xis > 1:
             msg = "xis should be between 0 and 1"
-            raise Exception(msg)
+            raise ValueError(msg)
         return [minsamp], [xis]
 
     def _check_and_setup_MSRC(self, lower_minsamp_pct, every_minsamp):
         if lower_minsamp_pct > 1.0000001 or lower_minsamp_pct < 0:
             msg = "lower_misamp_pct must be between 0 and 1"
-            raise Exception(msg)
-        if not isinstance(every_minsamp, int):
+            raise ValueError(msg)
+        if not _is_int(every_minsamp):
             msg = "every_minsamp must be integer"
-            raise Exception(msg)
+            raise TypeError(msg)
         if every_minsamp <= 0 or every_minsamp > self.nsnaps:
             msg = "every_minsamp must be  0<every_minsamp<=nsnaps"
-            raise Exception(msg)
-        minsamps: list = list(
-            reversed(
-                range(
-                    int(self.nsnaps * lower_minsamp_pct),
-                    self.nsnaps + 1,
-                    every_minsamp,
-                )
-            )
+            raise ValueError(msg)
+        grid = range(
+            int(self.nsnaps * lower_minsamp_pct), self.nsnaps + 1, every_minsamp
         )
+        # OPTICS rejects min_samples below 2
+        minsamps: list = [i for i in reversed(grid) if i >= 2]
+        if not minsamps:
+            msg = (
+                f"no min_samples of 2 or more in range({grid.start}, {grid.stop},"
+                f" {grid.step}); raise lower_minsamp_pct or lower every_minsamp"
+            )
+            raise ValueError(msg)
         return minsamps
 
     def _check_data(self, Odata, H1, H2):
@@ -1202,11 +1229,24 @@ class WaterClustering:
                 f"H1 and H2 have to be provided for non oxygen only"
                 f" search. Run type {self.water_types_to_find}"
             )
-            raise Exception(msg)
-        if H1 is not None and H2 is not None:
-            if len(Odata) != len(H1) or len(Odata) != len(H2) or len(H1) != len(H2):
-                msg = "Odata, H1 and H2 have to be of same length"
-                raise Exception(msg)
+            raise ValueError(msg)
+        data = []
+        for name, values in (("Odata", Odata), ("H1", H1), ("H2", H2)):
+            if values is None:
+                data.append(None)
+                continue
+            array = np.asarray(values)
+            # an empty restart data file loads without columns
+            if array.shape[:1] == (0,):
+                array = array.reshape(0, 3)
+            if array.ndim != 2 or array.shape[1] != 3:
+                msg = f"{name} must have shape (N, 3), got {array.shape}"
+                raise ValueError(msg)
+            data.append(array)
+        if len({len(array) for array in data if array is not None}) > 1:
+            msg = "Odata, H1 and H2 have to be of same length"
+            raise ValueError(msg)
+        return data
 
     def _save_intermediate_data(self, Oxygen, H1, H2) -> None:
         if self.restart_data_file is not None:

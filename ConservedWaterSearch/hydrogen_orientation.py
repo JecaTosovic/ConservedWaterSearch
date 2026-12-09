@@ -140,8 +140,6 @@ def hydrogen_orientation_analysis(
         orientations = orientations / np.linalg.norm(
             orientations, axis=1, keepdims=True
         )
-    # For Debug
-    np.set_printoptions(precision=4)
     # Check if water is conserved
     if "FCW" in which:
         for xi in xiFCW:
@@ -1033,7 +1031,7 @@ def __plot3Dorients(subplot, labels: int, orientations: np.ndarray, tip: str) ->
     """
     if plt is None:
         msg = "install matplotlib"
-        raise Exception(msg)
+        raise ImportError(msg)
 
     fig = plt.figure()
     if isinstance(labels, int):
@@ -1080,7 +1078,7 @@ def __plotreachability(
     """
     if plt is None:
         msg = "install matplotlib"
-        raise Exception(msg)
+        raise ImportError(msg)
 
     if fig is None:
         fig: Figure = plt.figure()

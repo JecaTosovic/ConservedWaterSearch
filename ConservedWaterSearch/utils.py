@@ -39,7 +39,7 @@ def _check_mpl_installation():
             "install matplotlib using conda install -c conda-forge"
             "matplotlib or pip install matplotlib"
         )
-        raise Exception(msg)
+        raise ImportError(msg)
     return plt
 
 
@@ -87,9 +87,11 @@ def read_results(
         )
     """
     with open(fname) as f:
-        # rewind to line 27
+        # skip the 27 lines of clustering options
         for _ in range(27):
-            next(f)
+            if next(f, None) is None:
+                msg = f"{fname} is not a results file: fewer than 27 option lines"
+                raise ValueError(msg)
         water_type = []
         waterO = []
         waterH1 = []
@@ -138,6 +140,7 @@ def get_orientations_from_positions(
         arrays.
     """
     Odata: np.ndarray = np.asarray(coordsO)
+    coordsH = np.asarray(coordsH)
     if len(coordsH) > 1 and len(coordsH) == 2 * len(Odata):
         H1: np.ndarray = coordsH[::2, :]
         H2: np.ndarray = coordsH[1:, :]
@@ -154,13 +157,16 @@ def get_orientations_from_positions(
                     np.linalg.norm(h1 - o),
                     np.linalg.norm(h2 - o),
                 )
+            if np.linalg.norm(a) == 0 or np.linalg.norm(b) == 0:
+                msg = "bad input: hydrogen at its oxygen position (zero-length HO bond)"
+                raise ValueError(msg)
             v1.append(a)
             v2.append(b)
         H1orientdata: np.ndarray = np.asarray(v1)
         H2orientdata: np.ndarray = np.asarray(v2)
         return Odata, H1orientdata, H2orientdata
     msg = "Hydrogen array of wrong length"
-    raise Exception(msg)
+    raise ValueError(msg)
 
 
 def _make_protein_surface_with_ligand():
@@ -660,7 +666,7 @@ def _initialize_pymol(reinitialize: bool, finish: bool):
     """
     if pymol is None or cmd is None:
         msg = "pymol not installed. Either install pymol or use nglview"
-        raise Exception(msg)
+        raise ImportError(msg)
     if finish:
         pymol.finish_launching(["pymol", "-q"])
     if reinitialize:
@@ -722,7 +728,7 @@ def visualise_nglview(
     """
     if ngl is None:
         msg = "nglview not installed. Either install pymol or nglview"
-        raise Exception(msg)
+        raise ImportError(msg)
 
     if aligned_protein is not None:
         view: NGLWidget = ngl.show_file(aligned_protein, default_representation=False)

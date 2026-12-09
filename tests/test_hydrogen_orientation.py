@@ -126,3 +126,20 @@ def test_orientation_valid_input():
     ConservedWaterSearch.hydrogen_orientation.hydrogen_orientation_analysis(
         orientations
     )
+
+
+def test_analysis_keeps_numpy_print_options():
+    orientations = np.loadtxt("tests/data/conserved_sample_FCW.dat")
+    with np.printoptions(precision=7):
+        ConservedWaterSearch.hydrogen_orientation.hydrogen_orientation_analysis(
+            orientations
+        )
+        assert np.get_printoptions()["precision"] == 7
+
+
+@pytest.mark.parametrize("plot", ["__plot3Dorients", "__plotreachability"])
+def test_plots_without_matplotlib(monkeypatch, plot):
+    monkeypatch.setattr(ConservedWaterSearch.hydrogen_orientation, "plt", None)
+    plot_function = getattr(ConservedWaterSearch.hydrogen_orientation, plot)
+    with pytest.raises(ImportError, match="install matplotlib"):
+        plot_function(111, np.zeros(2), np.zeros((2, 3)), None)
