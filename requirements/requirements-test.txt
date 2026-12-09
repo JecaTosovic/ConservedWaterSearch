@@ -1,5 +1,0 @@
-matplotlib==3.10.8
-nglview==4.0.1
-numpy==2.3.2
-pytest==9.0.3
-scikit-learn==1.7.2

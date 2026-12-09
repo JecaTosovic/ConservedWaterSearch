@@ -55,7 +55,7 @@ Optional visualization dependencies
 
 nglview can be installed from PyPI (:code:`pip`) or :code:`conda` or when installing CWS
 through :code:`pip` by using :code:`pip install ConservedWaterSearch[nglview]`.
-`PyMOL <https://PyMOL.org/2/>`_ is the recommended visualization tool for CWS and can be installed
+`PyMOL <https://pymol.org/>`_ is the recommended visualization tool for CWS and can be installed
 only using :code:`conda` or from source. PyMOL is not available via PyPI
 (:code:`pip`), but can be installed from conda-forge. If PyMOL is
 already installed in your current ``python`` environment it can be used
@@ -68,7 +68,7 @@ with CWS. If not, the free (open-source) version can be installed from
    conda install -c conda-forge pymol-open-source
 
 and paid (licensed version) from schrodinger channel (see `here
-<https://PyMOL.org/conda/>`_ for more details) via :code:`conda` (or
+<https://pymol.org/pymol-support/>`_ for more details) via :code:`conda` (or
 :code:`mamba`):
 
 .. code:: bash

@@ -27,13 +27,13 @@ ConservedWaterSearch can be installed via :code:`pip` from `PyPI <https://pypi.o
 Optional visualization dependencies
 ===================================
 
-`PyMOL <https://PyMOL.org/2/>`_ is required for visualization only, if so desired. If not, its installation can be skipped. PyMOL is not available via PyPI (:code:`pip`), but can be installed from conda-forge. If PyMOL is already installed in your current ``python`` environment it can be used with CWS. If not, the free (open-source) version can be installed from `conda-forge <https://conda-forge.org/>`_ via :code:`conda` (or :code:`mamba`):
+`PyMOL <https://pymol.org/>`_ is required for visualization only, if so desired. If not, its installation can be skipped. PyMOL is not available via PyPI (:code:`pip`), but can be installed from conda-forge. If PyMOL is already installed in your current ``python`` environment it can be used with CWS. If not, the free (open-source) version can be installed from `conda-forge <https://conda-forge.org/>`_ via :code:`conda` (or :code:`mamba`):
 
 .. code:: bash
 
    conda install -c conda-forge pymol-open-source
 
-and paid (licensed version) from schrodinger channel (see `here <https://PyMOL.org/conda/>`_ for more details) via :code:`conda` (or :code:`mamba`):
+and paid (licensed version) from schrodinger channel (see `here <https://pymol.org/pymol-support/>`_ for more details) via :code:`conda` (or :code:`mamba`):
 
 .. code:: bash
 
