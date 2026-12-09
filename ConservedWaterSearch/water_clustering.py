@@ -800,13 +800,18 @@ class WaterClustering:
         H1=None,
         H2=None,
     ):
-        # cuML's HDBSCAN rejects min_samples above 1023
-        if self.clustering_algorithm == "HDBSCAN_GPU" and max(self.min_samples) > 1023:
-            msg = (
-                "HDBSCAN_GPU supports min_samples up to 1023, got "
-                f"{max(self.min_samples)}; use fewer snapshots or HDBSCAN"
-            )
-            raise ValueError(msg)
+        # checked here because restarts from saved options skip the constructor checks
+        if self.clustering_algorithm == "HDBSCAN_GPU":
+            if CUML_HDBSCAN is None:
+                msg = "HDBSCAN_GPU requires cuML (RAPIDS), see installation docs"
+                raise ImportError(msg)
+            # cuML rejects min_samples above 1023, and gets min_samples - 1
+            if max(self.min_samples) > 1024:
+                msg = (
+                    "HDBSCAN_GPU supports min_samples up to 1024, got "
+                    f"{max(self.min_samples)}; use fewer snapshots or HDBSCAN"
+                )
+                raise ValueError(msg)
         if self.output_file is not None:
             self._save_clustering_options(self.output_file)
         for wt in self.water_types_to_find:
@@ -838,9 +843,16 @@ class WaterClustering:
                             }
                             if self.clustering_algorithm == "HDBSCAN":
                                 clust = HDBSCAN(**hdbscan_params, n_jobs=self.njobs)
+                                clust.fit(Odata)
                             else:
-                                clust = CUML_HDBSCAN(**hdbscan_params)
-                            clust.fit(Odata)
+                                # cuML's min_samples excludes the point itself,
+                                # sklearn's includes it
+                                hdbscan_params["min_samples"] = max(int(i) - 1, 1)
+                                clust = CUML_HDBSCAN(
+                                    **hdbscan_params, output_type="numpy"
+                                )
+                                # cuML computes in float32: centre to keep precision
+                                clust.fit(Odata - Odata.mean(axis=0))
                             clusters: np.ndarray = clust.labels_
                         elif self.clustering_algorithm == "OPTICS":
                             clusters = cluster_optics_xi(
@@ -1087,9 +1099,6 @@ class WaterClustering:
         if self.clustering_algorithm not in ("OPTICS", "HDBSCAN", "HDBSCAN_GPU"):
             msg = "clustering algorithm must be OPTICS, HDBSCAN or HDBSCAN_GPU"
             raise Exception(msg)
-        if self.clustering_algorithm == "HDBSCAN_GPU" and CUML_HDBSCAN is None:
-            msg = "HDBSCAN_GPU requires cuML (RAPIDS), see installation docs"
-            raise ImportError(msg)
         for i in self.water_types_to_find:
             if i not in ["FCW", "HCW", "WCW", "onlyO"]:
                 msg = (
