@@ -955,10 +955,24 @@ def test_restart_cluster_missing_files(tmp_path):
         wc.restart_cluster(out, dat)
 
 
-def test_water_types_found_in_fixed_order(water_clustering_data):
-    # FCW sites also pass the looser WCW test, so WCW must not be checked first
-    Opos, Hpos, _ = water_clustering_data
-    Odata, H1, H2 = get_orientations_from_positions(Opos, Hpos)
-    wc = WaterClustering(12)
-    wc.single_clustering(Odata, H1, H2, whichH=["WCW", "HCW", "FCW"])
-    assert wc.water_type == ["FCW", "FCW"]
+@pytest.fixture(scope="module")
+def set1_orientations():
+    return _load_cluster_dataset("set1")
+
+
+@pytest.mark.parametrize("algorithm", ["OPTICS", "HDBSCAN"])
+def test_water_types_found_in_fixed_order(set1_orientations, algorithm):
+    # in set1 the FCW and HCW sites also pass the WCW test, so a user order that
+    # puts WCW first must not change what is found
+    Odata, H1, H2 = set1_orientations
+    canonical, reversed_order = WaterClustering(30), WaterClustering(30)
+    canonical.single_clustering(
+        Odata, H1, H2, clustering_algorithm=algorithm, whichH=["FCW", "HCW", "WCW"]
+    )
+    reversed_order.single_clustering(
+        Odata, H1, H2, clustering_algorithm=algorithm, whichH=["WCW", "HCW", "FCW"]
+    )
+    assert "HCW" in canonical.water_type
+    assert reversed_order.water_type == canonical.water_type
+    for attr in ("waterO", "waterH1", "waterH2"):
+        npt.assert_array_equal(getattr(reversed_order, attr), getattr(canonical, attr))

@@ -178,6 +178,48 @@ def test_fcw_needs_water_angle(angle, expected):
     assert [r[2] for r in res] == expected
 
 
+@pytest.mark.parametrize(("n_split", "n_tight"), [(16, 28), (14, 32)])
+@pytest.mark.parametrize(("mean_angle", "expected"), [(104.5, ["FCW"]), (109.9, [])])
+def test_fcw_checks_both_mean_angles(n_split, n_tight, mean_angle, expected):
+    # one cluster split 16 deg either side of mean_angle from a tight one: the
+    # mean angles seen from each side differ by ~0.8 deg, so at 109.9 only one
+    # is within 5 deg of 104.5; which side is which depends on the bigger cluster
+    rng = np.random.default_rng(3)
+    tight = _random_unit(rng)
+    e1, _ = _orthonormal_basis(rng, tight)
+
+    def at(angle):
+        t = np.deg2rad(angle)
+        return np.cos(t) * tight + np.sin(t) * e1
+
+    orientations = np.vstack(
+        [
+            _ring(rng, at(mean_angle - 16), n_split),
+            _ring(rng, at(mean_angle + 16), n_split),
+            _ring(rng, tight, n_tight),
+        ]
+    )
+    res = ConservedWaterSearch.hydrogen_orientation.find_fully_conserved_orientations(
+        orientations
+    )
+    assert [r[2] for r in res] == expected
+
+
+def test_fcw_kmeans_is_seeded(monkeypatch):
+    ho = ConservedWaterSearch.hydrogen_orientation
+    kmeans = ho.KMeans
+    seeds = []
+
+    def spy(*args, **kwargs):
+        seeds.append(kwargs.get("random_state"))
+        return kmeans(*args, **kwargs)
+
+    monkeypatch.setattr(ho, "KMeans", spy)
+    ho.find_fully_conserved_orientations(np.random.default_rng(0).normal(size=(20, 3)))
+    assert seeds
+    assert None not in seeds
+
+
 def test_wcw_counts_each_cluster_once():
     # hub a pairs with b and c (151 deg apart), -a is unrelated: a, b and c
     # explain 40 of 60 orientations, below weakly_explained=0.7
@@ -209,6 +251,7 @@ def test_isotropic_orientations_rarely_conserved():
 
 
 def test_water_types_do_not_depend_on_order_of_which(water_data):
+    # guard only: the analysis has always checked FCW, HCW, WCW in this order
     orientations, _ = water_data
     ho = ConservedWaterSearch.hydrogen_orientation
     res = ho.hydrogen_orientation_analysis(orientations)
