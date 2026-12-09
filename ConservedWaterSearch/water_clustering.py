@@ -800,6 +800,13 @@ class WaterClustering:
         H1=None,
         H2=None,
     ):
+        # cuML's HDBSCAN rejects min_samples above 1023
+        if self.clustering_algorithm == "HDBSCAN_GPU" and max(self.min_samples) > 1023:
+            msg = (
+                "HDBSCAN_GPU supports min_samples up to 1023, got "
+                f"{max(self.min_samples)}; use fewer snapshots or HDBSCAN"
+            )
+            raise ValueError(msg)
         if self.output_file is not None:
             self._save_clustering_options(self.output_file)
         for wt in self.water_types_to_find:

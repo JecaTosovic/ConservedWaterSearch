@@ -367,3 +367,13 @@ def test_hdbscan_gpu_without_cuml(monkeypatch):
     monkeypatch.setattr("ConservedWaterSearch.water_clustering.CUML_HDBSCAN", None)
     with pytest.raises(ImportError, match="cuML"):
         WaterClustering(10, clustering_algorithm="HDBSCAN_GPU")
+
+
+def test_hdbscan_gpu_min_samples_limit(monkeypatch):
+    monkeypatch.setattr("ConservedWaterSearch.water_clustering.CUML_HDBSCAN", object)
+    wc = WaterClustering(2000, clustering_algorithm="HDBSCAN_GPU")
+    Odata = np.zeros((10, 3))
+    with pytest.raises(ValueError, match="1023"):
+        wc.multi_stage_reclustering(
+            Odata, Odata, Odata, clustering_algorithm="HDBSCAN_GPU"
+        )

@@ -66,7 +66,7 @@ Oxygen clustering can run on an NVIDIA GPU with :code:`clustering_algorithm="HDB
 
    pip install --extra-index-url=https://pypi.nvidia.com cuml-cu13
 
-Hydrogen orientation analysis always runs on the CPU.
+Hydrogen orientation analysis always runs on the CPU. cuML limits :code:`min_samples` to 1023, so trajectories with more than 1023 snapshots need a stride or the CPU :code:`HDBSCAN`.
 
 Tests
 =====
