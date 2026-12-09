@@ -497,6 +497,7 @@ def test_new_run_discards_previous_results():
     first_types = list(wc.water_type)
     wc.single_clustering(Odata, H1, H2)
     assert wc.water_type == first_types
+    assert len(wc.waterO) == len(wc.waterH1) == len(wc.waterH2) == len(first_types)
 
 
 def test_restart_cluster_keeps_loaded_waters(tmp_path, monkeypatch):
@@ -519,18 +520,50 @@ def test_restart_cluster_keeps_loaded_waters(tmp_path, monkeypatch):
     npt.assert_allclose(wc.waterO[: len(loaded_O)], loaded_O)
 
 
+def _write_one_water_results(path, onlyO):
+    wc = WaterClustering(10, water_types_to_find=["onlyO"] if onlyO else ["FCW"])
+    wc._water_type = ["O_clust" if onlyO else "FCW"]
+    wc._waterO = [np.zeros(3)]
+    if not onlyO:
+        wc._waterH1, wc._waterH2 = [np.ones(3)], [-np.ones(3)]
+    wc.save_results(path)
+    return wc
+
+
+@pytest.mark.parametrize("onlyO", [False, True])
 @pytest.mark.parametrize("n_rows", [0, 1])
-def test_restart_cluster_with_empty_or_one_row_data(tmp_path, n_rows):
+def test_restart_cluster_with_empty_or_one_row_data(tmp_path, n_rows, onlyO):
     out, dat = _checkpointed_files(tmp_path)
-    wc = WaterClustering(10)
-    wc._water_type = ["FCW"]
-    wc._waterO, wc._waterH1, wc._waterH2 = [np.zeros(3)], [np.ones(3)], [-np.ones(3)]
-    wc.save_results(out)
+    other_out = str(tmp_path / "other.dat")
+    wc = _write_one_water_results(out, onlyO)
     # an empty file is what remains when the last water consumed all data
-    np.savetxt(dat, np.ones((n_rows, 9)))
+    np.savetxt(dat, np.ones((n_rows, 3 if onlyO else 9)))
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         restarted = WaterClustering.create_from_files_and_restart(out, dat)
-    assert restarted.water_type == ["FCW"]
+        # a different output file also gets all waters
+        WaterClustering(10, output_file=other_out).restart_cluster(out, dat)
+    assert restarted.water_type == wc.water_type
     npt.assert_allclose(restarted.waterO, wc.waterO)
-    assert read_results(out)[0] == ["FCW"]
+    assert read_results(out)[0] == read_results(other_out)[0] == wc.water_type
+
+
+def test_failed_results_rewrite_keeps_old_file(tmp_path, monkeypatch):
+    out, dat = _checkpointed_files(tmp_path)
+    _write_one_water_results(out, onlyO=False)
+    np.savetxt(dat, np.ones((1, 9)))
+    with open(out) as f:
+        before = f.read()
+
+    def disk_full(*args):
+        msg = "disk full"
+        raise OSError(msg)
+
+    monkeypatch.setattr(
+        "ConservedWaterSearch.water_clustering._append_new_result", disk_full
+    )
+    with pytest.raises(OSError, match="disk full"):
+        WaterClustering.create_from_files_and_restart(out, dat)
+    with open(out) as f:
+        assert f.read() == before
+    assert sorted(os.listdir(tmp_path)) == ["data.dat", "results.dat"]

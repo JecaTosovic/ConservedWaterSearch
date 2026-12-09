@@ -466,25 +466,33 @@ class WaterClustering:
         """Saves clustering results and parameters to a file.
 
         Top of the results file contains clustering parameters after
-        which results are saved in the same file.
+        which results are saved in the same file. An existing file is
+        replaced only once the new one is completely written.
 
         Args:
             file_name (str): File name to save results to.
         """
-        self._save_clustering_options(file_name)
-        for i in range(len(self._waterO)):
-            if len(self._waterH1) == 0 and len(self._waterH2) == 0:
-                _append_new_result(
-                    self._water_type[i], self._waterO[i], None, None, file_name
-                )
-            else:
-                _append_new_result(
-                    self._water_type[i],
-                    self._waterO[i],
-                    self._waterH1[i],
-                    self._waterH2[i],
-                    file_name,
-                )
+        # write next to the target and swap, so a failed write keeps the old file
+        tmp_name = f"{file_name}.tmp"
+        try:
+            self._save_clustering_options(tmp_name)
+            for i in range(len(self._waterO)):
+                if len(self._waterH1) == 0 and len(self._waterH2) == 0:
+                    _append_new_result(
+                        self._water_type[i], self._waterO[i], None, None, tmp_name
+                    )
+                else:
+                    _append_new_result(
+                        self._water_type[i],
+                        self._waterO[i],
+                        self._waterH1[i],
+                        self._waterH2[i],
+                        tmp_name,
+                    )
+            os.replace(tmp_name, file_name)
+        finally:
+            if os.path.exists(tmp_name):
+                os.remove(tmp_name)
 
     def restart_cluster(
         self,
@@ -492,6 +500,10 @@ class WaterClustering:
         partial_data_file: str,
     ) -> None:
         """Read the options and results and restart the clustering procedure.
+
+        The results read are kept and new waters are added to them. If
+        ``output_file`` or ``restart_data_file`` is set, it is overwritten
+        with all results or the remaining data as clustering proceeds.
 
         Args:
             partial_data_file (str): File name of the file containing
@@ -502,7 +514,8 @@ class WaterClustering:
         """
         if os.path.isfile(partial_data_file):
             with warnings.catch_warnings():
-                # the last water found can consume all data, leaving the file empty
+                # the last water found can consume all data, leaving the file
+                # empty; zero rows then pass through below without clustering
                 warnings.filterwarnings("ignore", "loadtxt: input contained no data")
                 data: np.ndarray = np.loadtxt(partial_data_file, ndmin=2)
             if data.shape[1] == 3:
@@ -527,8 +540,6 @@ class WaterClustering:
         else:
             msg = "partial results file not found"
             raise Exception(msg)
-        if len(data) == 0:  # nothing left to cluster
-            return
         # not self.run(), which would discard the results loaded above
         self._check_data(Odata, H1, H2)
         self._scan_clustering_params(Odata, H1, H2)
@@ -602,6 +613,10 @@ class WaterClustering:
         cls, partial_output: str, partial_data_file: str
     ) -> WaterClustering:
         """Create a :py:class:`WaterClustering` from file and restart the procedure.
+
+        The restarted run keeps checkpointing into the two files given:
+        ``partial_output`` and ``partial_data_file`` are overwritten as
+        new waters are found, so they can be used for a further restart.
 
         Args:
             partial_output (str): Partial results file from which
