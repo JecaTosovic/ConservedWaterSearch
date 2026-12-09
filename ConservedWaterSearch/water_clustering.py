@@ -13,6 +13,11 @@ try:
 except ImportError:
     NGLWidget = None
 
+try:
+    from cuml.cluster import HDBSCAN as CUML_HDBSCAN
+except ImportError:
+    CUML_HDBSCAN = None
+
 if TYPE_CHECKING:
     pass
 
@@ -110,9 +115,10 @@ class WaterClustering:
         Args:
             nsnaps (int): Number of trajectory snapshots related to
                 the data set.
-            clustering_algorithm (str, optional): Options are "OPTICS"
-                or "HDBSCAN". OPTICS provides slightly better results,
-                but is also slightly slower. Defaults to "OPTICS".
+            clustering_algorithm (str, optional): Options are "OPTICS",
+                "HDBSCAN" or "HDBSCAN_GPU" (HDBSCAN on GPU via cuML).
+                OPTICS provides slightly better results, but is also
+                slightly slower. Defaults to "OPTICS".
             water_types_to_find (tuple[str], optional): Defines which
                 water types to search for. Any combination of "FCW",
                 "HWC" and "WCW" is allowed, or "onlyO" for oxygen
@@ -315,9 +321,10 @@ class WaterClustering:
                 must be "onlyO".
             H2 (np.ndarray | None): Hydrogen 2 orientations. If None ``whichH``
                 must be "onlyO".
-            clustering_algorithm (str, optional): Options are "OPTICS"
-                or "HDBSCAN". OPTICS provides slightly better results, but
-                is also slightly slower. Defaults to "OPTICS".
+            clustering_algorithm (str, optional): Options are "OPTICS",
+                "HDBSCAN" or "HDBSCAN_GPU" (HDBSCAN on GPU via cuML).
+                OPTICS provides slightly better results, but is also
+                slightly slower. Defaults to "OPTICS".
             lower_minsamp_pct (float, optional): Lowest minsamp value
                 used for clustering. The range is from ``nsnaps``
                 to ``lower_minsamp_pct`` times ``nsnaps``.
@@ -373,9 +380,10 @@ class WaterClustering:
                 must be "onlyO".
             H2 (np.ndarray | None): Hydrogen 2 orientations. If None ``whichH``
                 must be "onlyO".
-            clustering_algorithm (str, optional): Options are "OPTICS"
-                or "HDBSCAN". OPTICS provides slightly better results, but
-                is also slightly slower. Defaults to "OPTICS".
+            clustering_algorithm (str, optional): Options are "OPTICS",
+                "HDBSCAN" or "HDBSCAN_GPU" (HDBSCAN on GPU via cuML).
+                OPTICS provides slightly better results, but is also
+                slightly slower. Defaults to "OPTICS".
             lower_minsamp_pct (float, optional): Lowest minsamp value
                 used for clustering. The range is from ``nsnaps``
                 to ``lower_minsamp_pct`` times ``nsnaps``.
@@ -427,9 +435,10 @@ class WaterClustering:
                 must be "onlyO".
             H2 (np.ndarray | None): Hydrogen 2 orientations. If None ``whichH``
                 must be "onlyO".
-            clustering_algorithm (str, optional): Options are "OPTICS"
-                or "HDBSCAN". OPTICS provides slightly better results, but
-                is also slightly slower. Defaults to "OPTICS".
+            clustering_algorithm (str, optional): Options are "OPTICS",
+                "HDBSCAN" or "HDBSCAN_GPU" (HDBSCAN on GPU via cuML).
+                OPTICS provides slightly better results, but is also
+                slightly slower. Defaults to "OPTICS".
             minsamp (int | None, optional): Minimum samples parameter
                 for OPTICS or HDBSCAN. If None ``numbpct_oxygen`` *
                 ``nsnaps`` is used. Defaults to None.
@@ -791,6 +800,18 @@ class WaterClustering:
         H1=None,
         H2=None,
     ):
+        # checked here because restarts from saved options skip the constructor checks
+        if self.clustering_algorithm == "HDBSCAN_GPU":
+            if CUML_HDBSCAN is None:
+                msg = "HDBSCAN_GPU requires cuML (RAPIDS), see installation docs"
+                raise ImportError(msg)
+            # cuML rejects min_samples above 1023, and gets min_samples - 1
+            if max(self.min_samples) > 1024:
+                msg = (
+                    "HDBSCAN_GPU supports min_samples up to 1024, got "
+                    f"{max(self.min_samples)}; use fewer snapshots or HDBSCAN"
+                )
+                raise ValueError(msg)
         if self.output_file is not None:
             self._save_clustering_options(self.output_file)
         for wt in self.water_types_to_find:
@@ -808,20 +829,30 @@ class WaterClustering:
                     for j in self.xis:
                         # recalculate reachability - OPTICS reachability has
                         # to be recaculated when changing minsamp
-                        if self.clustering_algorithm == "HDBSCAN":
-                            clust = HDBSCAN(
-                                min_cluster_size=int(self.nsnaps * self.numbpct_oxygen),
-                                min_samples=int(i),
-                                max_cluster_size=int(
+                        if self.clustering_algorithm in ("HDBSCAN", "HDBSCAN_GPU"):
+                            hdbscan_params = {
+                                "min_cluster_size": int(
+                                    self.nsnaps * self.numbpct_oxygen
+                                ),
+                                "min_samples": int(i),
+                                "max_cluster_size": int(
                                     self.nsnaps * (2 - self.numbpct_oxygen)
                                 ),
-                                cluster_selection_method="eom",
-                                n_jobs=self.njobs,
-                                allow_single_cluster=True
-                                if len(Odata) < self.nsnaps * 2
-                                else False,
-                            )
-                            clust.fit(Odata)
+                                "cluster_selection_method": "eom",
+                                "allow_single_cluster": len(Odata) < self.nsnaps * 2,
+                            }
+                            if self.clustering_algorithm == "HDBSCAN":
+                                clust = HDBSCAN(**hdbscan_params, n_jobs=self.njobs)
+                                clust.fit(Odata)
+                            else:
+                                # cuML's min_samples excludes the point itself,
+                                # sklearn's includes it
+                                hdbscan_params["min_samples"] = max(int(i) - 1, 1)
+                                clust = CUML_HDBSCAN(
+                                    **hdbscan_params, output_type="numpy"
+                                )
+                                # cuML computes in float32: centre to keep precision
+                                clust.fit(Odata - Odata.mean(axis=0))
                             clusters: np.ndarray = clust.labels_
                         elif self.clustering_algorithm == "OPTICS":
                             clusters = cluster_optics_xi(
@@ -1065,8 +1096,8 @@ class WaterClustering:
         return Odata, H1, H2
 
     def _check_cls_alg_and_whichH(self):
-        if self.clustering_algorithm not in ("OPTICS", "HDBSCAN"):
-            msg = "clustering algorithm must be OPTICS or HDBSCAN"
+        if self.clustering_algorithm not in ("OPTICS", "HDBSCAN", "HDBSCAN_GPU"):
+            msg = "clustering algorithm must be OPTICS, HDBSCAN or HDBSCAN_GPU"
             raise Exception(msg)
         for i in self.water_types_to_find:
             if i not in ["FCW", "HCW", "WCW", "onlyO"]:
@@ -1086,7 +1117,7 @@ class WaterClustering:
                 if i > 1 or i < 0:
                     msg = "xis should be between 0 and 1"
                     raise Exception(msg)
-        elif self.clustering_algorithm == "HDBSCAN":
+        else:  # HDBSCAN variants have no xi
             self.xis = [0.0]
         # sort min_samples in descending order
         if len(self.min_samples) > 1:

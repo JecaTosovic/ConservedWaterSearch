@@ -57,6 +57,17 @@ To install with both nglview and matplotlib use:
 
    pip install "ConservedWaterSearch[nglview,debug]"
 
+Optional GPU clustering
+=======================
+
+Oxygen clustering can run on an NVIDIA GPU with :code:`clustering_algorithm="HDBSCAN_GPU"`, which uses HDBSCAN from `cuML <https://docs.rapids.ai/api/cuml/stable/>`_ (RAPIDS). cuML is not installed with CWS because the right package depends on your CUDA version. Pick the command for your system from the `RAPIDS install selector <https://docs.rapids.ai/install/>`_, for example for CUDA 13:
+
+.. code:: bash
+
+   pip install --extra-index-url=https://pypi.nvidia.com cuml-cu13
+
+Hydrogen orientation analysis always runs on the CPU. With :code:`HDBSCAN_GPU`, :code:`min_samples` can be at most 1024. Multi-stage reclustering scans :code:`min_samples` up to the number of snapshots, so for more than 1024 snapshots stride the trajectory or use the CPU :code:`HDBSCAN`.
+
 Tests
 =====
 
