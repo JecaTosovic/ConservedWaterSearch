@@ -27,6 +27,10 @@
   "pixi": {
     "enabled": true
   },
+  "pre-commit": {
+    "enabled": true,
+    "automerge": true
+  },
   "packageRules": [
     {
       "description": "Python versions per pixi environment are managed by hand.",
