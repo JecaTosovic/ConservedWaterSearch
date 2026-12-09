@@ -545,7 +545,13 @@ def test_restart_cluster_with_empty_or_one_row_data(tmp_path, n_rows, onlyO):
         WaterClustering(10, output_file=other_out).restart_cluster(out, dat)
     assert restarted.water_type == wc.water_type
     npt.assert_allclose(restarted.waterO, wc.waterO)
-    assert read_results(out)[0] == read_results(other_out)[0] == wc.water_type
+    for path in (out, other_out):
+        types, waterO, waterH1, waterH2 = read_results(path)
+        assert types == wc.water_type
+        npt.assert_allclose(waterO, wc.waterO)
+        if not onlyO:
+            npt.assert_allclose(waterH1, wc.waterH1)
+            npt.assert_allclose(waterH2, wc.waterH2)
 
 
 def test_failed_results_rewrite_keeps_old_file(tmp_path, monkeypatch):
@@ -567,3 +573,28 @@ def test_failed_results_rewrite_keeps_old_file(tmp_path, monkeypatch):
     with open(out) as f:
         assert f.read() == before
     assert sorted(os.listdir(tmp_path)) == ["data.dat", "results.dat"]
+
+
+def test_save_results_writes_through_symlink(tmp_path):
+    target = tmp_path / "scratch" / "results.dat"
+    target.parent.mkdir()
+    target.write_text("old\n")
+    link = tmp_path / "results.dat"
+    try:
+        link.symlink_to(target)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks not supported")
+    wc = _write_one_water_results(str(link), onlyO=False)
+    assert link.is_symlink()
+    assert read_results(str(target))[0] == wc.water_type
+    assert os.listdir(target.parent) == ["results.dat"]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+def test_save_results_keeps_file_mode(tmp_path):
+    out = tmp_path / "results.dat"
+    out.write_text("old\n")
+    out.chmod(0o600)
+    wc = _write_one_water_results(str(out), onlyO=False)
+    assert out.stat().st_mode & 0o777 == 0o600
+    assert read_results(str(out))[0] == wc.water_type

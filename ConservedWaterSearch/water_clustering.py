@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     pass
 
 import os
+import shutil
 import warnings
 
 import numpy as np
@@ -472,7 +473,9 @@ class WaterClustering:
         Args:
             file_name (str): File name to save results to.
         """
-        # write next to the target and swap, so a failed write keeps the old file
+        # write next to the target and swap, so a failed write keeps the old file;
+        # resolve symlinks so the link keeps pointing at the new content
+        file_name = os.path.realpath(file_name)
         tmp_name = f"{file_name}.tmp"
         try:
             self._save_clustering_options(tmp_name)
@@ -489,6 +492,8 @@ class WaterClustering:
                         self._waterH2[i],
                         tmp_name,
                     )
+            if os.path.exists(file_name):
+                shutil.copymode(file_name, tmp_name)
             os.replace(tmp_name, file_name)
         finally:
             if os.path.exists(tmp_name):
