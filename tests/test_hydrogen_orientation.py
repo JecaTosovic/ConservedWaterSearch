@@ -10,6 +10,11 @@ import numpy as np
 import pytest
 
 import ConservedWaterSearch.hydrogen_orientation
+from tests.synthetic_cluster_data import (
+    WATER_ANGLE_DEG,
+    _orthonormal_basis,
+    _random_unit,
+)
 
 make_ho_plots = 0
 
@@ -143,3 +148,71 @@ def test_plots_without_matplotlib(monkeypatch, plot):
     plot_function = getattr(ConservedWaterSearch.hydrogen_orientation, plot)
     with pytest.raises(ImportError, match="install matplotlib"):
         plot_function(111, np.zeros(2), np.zeros((2, 3)), None)
+
+
+def _ring(rng, centre, n, radius=0.02):
+    """Evenly spaced unit vectors on a small ring around centre."""
+    e1, e2 = _orthonormal_basis(rng, centre)
+    phi = 2 * np.pi * np.arange(n) / n
+    pts = centre + radius * (np.outer(np.cos(phi), e1) + np.outer(np.sin(phi), e2))
+    return pts / np.linalg.norm(pts, axis=1, keepdims=True)
+
+
+def _rotated(rng, centre, angle_deg):
+    """Unit vector angle_deg away from centre, in a random direction."""
+    e1, _ = _orthonormal_basis(rng, centre)
+    t = np.deg2rad(angle_deg)
+    return np.cos(t) * centre + np.sin(t) * e1
+
+
+@pytest.mark.parametrize(("angle", "expected"), [(40.0, []), (104.5, ["FCW"])])
+def test_fcw_needs_water_angle(angle, expected):
+    rng = np.random.default_rng(7)
+    h1 = _random_unit(rng)
+    orientations = np.vstack(
+        [_ring(rng, h1, 30), _ring(rng, _rotated(rng, h1, angle), 30)]
+    )
+    res = ConservedWaterSearch.hydrogen_orientation.hydrogen_orientation_analysis(
+        orientations
+    )
+    assert [r[2] for r in res] == expected
+
+
+def test_wcw_counts_each_cluster_once():
+    # hub a pairs with b and c (151 deg apart), -a is unrelated: a, b and c
+    # explain 40 of 60 orientations, below weakly_explained=0.7
+    rng = np.random.default_rng(0)
+    a = _random_unit(rng)
+    b = _rotated(rng, a, WATER_ANGLE_DEG)
+    c = 2 * np.dot(a, b) * a - b
+    orientations = np.vstack(
+        [_ring(rng, a, 20), _ring(rng, b, 10), _ring(rng, c, 10), _ring(rng, -a, 20)]
+    )
+    ho = ConservedWaterSearch.hydrogen_orientation
+    assert ho.find_weakly_conserved_orientations(orientations) == []
+    assert ho.hydrogen_orientation_analysis(orientations) == []
+
+
+def test_isotropic_orientations_rarely_conserved():
+    rng = np.random.default_rng(0)
+    n_classified = sum(
+        len(
+            ConservedWaterSearch.hydrogen_orientation.hydrogen_orientation_analysis(
+                rng.normal(size=(60, 3))
+            )
+        )
+        > 0
+        for _ in range(40)
+    )
+    # before counting each cluster once about half of them passed as WCW
+    assert n_classified <= 15
+
+
+def test_water_types_do_not_depend_on_order_of_which(water_data):
+    orientations, _ = water_data
+    ho = ConservedWaterSearch.hydrogen_orientation
+    res = ho.hydrogen_orientation_analysis(orientations)
+    res_reversed = ho.hydrogen_orientation_analysis(
+        orientations, which=("WCW", "HCW", "FCW")
+    )
+    assert [r[2] for r in res_reversed] == [r[2] for r in res]

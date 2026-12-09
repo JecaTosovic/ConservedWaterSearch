@@ -267,7 +267,8 @@ def find_fully_conserved_orientations(
     # conserved hydrogens
     fully_conserved = []
     # Kmeans clustering prepareation - for conserved water analysis only
-    kmeans = KMeans(n_clusters=2, n_init=10)
+    # fixed seed so the FCW analysis is reproducible from run to run
+    kmeans = KMeans(n_clusters=2, n_init=10, random_state=0)
     # fit kmeans clustering
     kmeans.fit(orientations)
     if len(kmeans.cluster_centers_) == 2:
@@ -321,27 +322,22 @@ def find_fully_conserved_orientations(
                     and len(orientations[labels == secondbiggest])
                     > neioc * pct_size_buffer
                 ):
-                    # calculate the average orientation of two biggest clusters
-                    avang1 = np.mean(orientations[labels == biggest], axis=0)
-                    avang2 = np.mean(orientations[labels == secondbiggest], axis=0)
-                    # calculate average angle between average orientation of
+                    # calculate angles between average orientation of
                     # one cluster with elements(orientations) of the other cluster
-                    angs12 = (
-                        np.arccos(
-                            np.dot(orientations[labels == secondbiggest], avang1.T)
-                        )
-                        * 360.0
-                        / (2.0 * np.pi)
+                    angs12 = __angles_to_mean_direction(
+                        orientations[labels == secondbiggest],
+                        orientations[labels == biggest],
                     )
-                    angs21 = (
-                        np.arccos(np.dot(orientations[labels == biggest], avang2.T))
-                        * 360.0
-                        / (2.0 * np.pi)
+                    angs21 = __angles_to_mean_direction(
+                        orientations[labels == biggest],
+                        orientations[labels == secondbiggest],
                     )
-                    # check if average angles are low and that their
-                    # std. deviation is low
+                    # check if average angles are the water angle, symmetric
+                    # and that their std. deviation is low
                     if (
                         np.abs(np.mean(angs21) - np.mean(angs12)) < angdiff_cutoff
+                        and np.abs(np.mean(angs12) - 104.5) < angdiff_cutoff
+                        and np.abs(np.mean(angs21) - 104.5) < angdiff_cutoff
                         and np.std(angs12) < angstd_cutoff
                         and np.std(angs21) < angstd_cutoff
                     ):
@@ -382,6 +378,8 @@ def find_fully_conserved_orientations(
             f"angle mean: {np.abs(np.mean(angs21) - np.mean(angs12)):.2f}(calced)"
             f"<{angdiff_cutoff:.2f}); 12 std : {np.std(angs12):.2f};21 std: "
             f"{np.std(angs21):.2f} (both <{angstd_cutoff:.2f})\n"
+            f"diff from 104.5: {np.abs(np.mean(angs12) - 104.5):.2f}, "
+            f"{np.abs(np.mean(angs21) - 104.5):.2f} (both <{angdiff_cutoff:.2f})\n"
         )
     # Printing
     if verbose == 2 or (verbose == 1 and len(fully_conserved) > 0):
@@ -493,11 +491,8 @@ def find_half_conserved_orientations(
         ):
             # calculating average angle between average orientation of selected
             # cluster and all other orientations
-            avang1 = np.mean(orientations[labels == bestcand], axis=0)
-            angs1all = (
-                np.arccos(np.dot(orientations[labels != bestcand], avang1.T))
-                * 360.0
-                / (2.0 * np.pi)
+            angs1all = __angles_to_mean_direction(
+                orientations[labels != bestcand], orientations[labels == bestcand]
             )
             # Debug
             if verbose > 0 or debugH > 0:
@@ -656,7 +651,6 @@ def find_weakly_conserved_orientations(
                 N_elems < neioc * (2 - pct_size_buffer)
                 and N_elems > neioc * lower_bound_pct_buffer
             ):
-                avang1 = np.mean(orientations[labels == ii], axis=0)
                 # loop over clusters but not ii
                 lblsni = lbls[lbls != ii]
                 for jj in lblsni:
@@ -667,10 +661,8 @@ def find_weakly_conserved_orientations(
                         continue
                     # calculate average angle between average orientation of ii
                     # and all orientations in cluster jj
-                    angs1j = (
-                        np.arccos(np.dot(orientations[labels == jj], avang1.T))
-                        * 360.0
-                        / (2.0 * np.pi)
+                    angs1j = __angles_to_mean_direction(
+                        orientations[labels == jj], orientations[labels == ii]
                     )
                     N_elems_jj = len(orientations[labels == jj])
                     # Debug
@@ -715,8 +707,8 @@ def find_weakly_conserved_orientations(
             if ii in used:
                 continue
             N_elems = len(orientations[labels == ii])
-            # average orientation of ii
-            avang1 = np.mean(orientations[labels == ii], axis=0)
+            # orientations of ii
+            oi = orientations[labels == ii]
             # loop over clusters but not ii
             lblsni = lbls[lbls != ii]
             for jj in lblsni:
@@ -726,7 +718,7 @@ def find_weakly_conserved_orientations(
                 if jj in used:
                     continue
                 N_elems_jj = len(orientations[labels == jj])
-                avangj = np.mean(orientations[labels == jj], axis=0)
+                oj = orientations[labels == jj]
                 # loop over clusters but not ii or jj
                 lblsnij = lblsni[lblsni != jj]
                 for kk in lblsnij:
@@ -737,59 +729,16 @@ def find_weakly_conserved_orientations(
                     if kk in used:
                         continue
                     N_elems_kk = len(orientations[labels == kk])
-                    avangk = np.mean(orientations[labels == kk], axis=0)
+                    ok = orientations[labels == kk]
                     # calculate average angle between average orientation of ii
                     # and all orientations in cluster jj and kk
-                    angs1jk = (
-                        np.arccos(
-                            np.dot(
-                                orientations[(labels == jj) | (labels == kk)],
-                                avang1.T,
-                            )
-                        )
-                        * 360.0
-                        / (2.0 * np.pi)
+                    angs1jk = __angles_to_mean_direction(
+                        orientations[(labels == jj) | (labels == kk)], oi
                     )
-                    angs1j = (
-                        np.arccos(
-                            np.dot(
-                                orientations[(labels == jj)],
-                                avang1.T,
-                            )
-                        )
-                        * 360.0
-                        / (2.0 * np.pi)
-                    )
-                    angs1k = (
-                        np.arccos(
-                            np.dot(
-                                orientations[(labels == kk)],
-                                avang1.T,
-                            )
-                        )
-                        * 360.0
-                        / (2.0 * np.pi)
-                    )
-                    angsjk = (
-                        np.arccos(
-                            np.dot(
-                                orientations[(labels == kk)],
-                                avangj.T,
-                            )
-                        )
-                        * 360.0
-                        / (2.0 * np.pi)
-                    )
-                    angskj = (
-                        np.arccos(
-                            np.dot(
-                                orientations[(labels == jj)],
-                                avangk.T,
-                            )
-                        )
-                        * 360.0
-                        / (2.0 * np.pi)
-                    )
+                    angs1j = __angles_to_mean_direction(oj, oi)
+                    angs1k = __angles_to_mean_direction(ok, oi)
+                    angsjk = __angles_to_mean_direction(ok, oj)
+                    angskj = __angles_to_mean_direction(oj, ok)
                     # Debug
                     if verbose > 0 or debugH > 0:
                         maxprint = np.max([N_elems, N_elems_jj + N_elems_kk])
@@ -850,9 +799,7 @@ def find_weakly_conserved_orientations(
                         used.append(kk)
                         break
     # check if used ones account for pct_explained percentage of orientations
-    total = 0
-    for i in used:
-        total += len(orientations[labels == i])
+    total = np.count_nonzero(np.isin(labels, used))
     if verbose > 1:
         print("total length=", total, ">", 2 * neioc * pct_explained)
         for ws in weakly:
@@ -873,40 +820,19 @@ def find_weakly_conserved_orientations(
         weakly = []
         # loop over OPTICS clusters
         for ii in lbls:
-            this = []
             # check if in used
             if ii in used:
                 continue
-            # average orientation of ii
-            avangi = np.mean(orientations[labels == ii], axis=0)
             # loop over clusters but not ii
-            lblsni = lbls[lbls != ii]
-            for jj in lblsni:
+            for jj in lbls[lbls != ii]:
                 # check if already used
                 if jj in used:
                     continue
-                avangj = np.mean(orientations[labels == jj], axis=0)
-                # loop over clusters but not ii or jj
-                lblsnij = lblsni[lblsni != jj]
-                angsij = (
-                    np.arccos(
-                        np.dot(
-                            orientations[(labels == jj)],
-                            avangi.T,
-                        )
-                    )
-                    * 360.0
-                    / (2.0 * np.pi)
+                angsij = __angles_to_mean_direction(
+                    orientations[labels == jj], orientations[labels == ii]
                 )
-                angsji = (
-                    np.arccos(
-                        np.dot(
-                            orientations[(labels == ii)],
-                            avangj.T,
-                        )
-                    )
-                    * 360.0
-                    / (2.0 * np.pi)
+                angsji = __angles_to_mean_direction(
+                    orientations[labels == ii], orientations[labels == jj]
                 )
                 if verbose > 0 or debugH > 0:
                     sk += f"ij,{ii},{jj}, angs and std ij: "
@@ -920,50 +846,11 @@ def find_weakly_conserved_orientations(
                     np.abs(np.mean(angsji) - 104.5) < angdiff_cutoff
                     and np.std(angsji) < angstd_cutoff
                 ):
-                    go = True
-                    for kk in this:
-                        avangk = np.mean(orientations[labels == kk], axis=0)
-                        angsjk = (
-                            np.arccos(
-                                np.dot(
-                                    orientations[(labels == kk)],
-                                    avangj.T,
-                                )
-                            )
-                            * 360.0
-                            / (2.0 * np.pi)
-                        )
-                        angskj = (
-                            np.arccos(
-                                np.dot(
-                                    orientations[(labels == jj)],
-                                    avangk.T,
-                                )
-                            )
-                            * 360.0
-                            / (2.0 * np.pi)
-                        )
-                        if verbose > 0 or debugH > 0:
-                            sk += f"jk,{jj},{kk}, angs and std jk:"
-                            sk += f"{np.abs(np.mean(angsjk) - 104.5)}, "
-                            sk += f"{np.std(angsjk)}; "
-                            sk += f"kj: {np.abs(np.mean(angskj) - 104.5)}, "
-                            sk += f"{np.std(angskj)} \n"
-                        if (
-                            np.abs(np.mean(angskj) - 104.5) > angdiff_cutoff
-                            and np.std(angskj) > angstd_cutoff
-                        ) and (
-                            np.abs(np.mean(angsjk) - 104.5) > angdiff_cutoff
-                            and np.std(angsjk) > angstd_cutoff
-                        ):
-                            go = False
-                    if go:
-                        weakly.append([ii, jj])
-                        used.append(ii)
-                        used.append(jj)
-        total = 0
-        for i in used:
-            total += len(orientations[labels == i])
+                    weakly.append([ii, jj])
+                    used.append(ii)
+                    used.append(jj)
+        # ii is in used once per partner: count each cluster (and -1) once
+        total = np.count_nonzero(np.isin(labels, used))
         if verbose > 2:
             print("total length=", total, ">", 2 * neioc * pct_explained)
             for ws in weakly:
@@ -1111,6 +998,20 @@ def __plotreachability(
             )
     ax2.legend()
     return fig
+
+
+def __angles_to_mean_direction(
+    orientations: np.ndarray, reference: np.ndarray
+) -> np.ndarray:
+    """Arccos in degrees of orientations dotted with the mean of reference.
+
+    Not ment for general usage.
+
+    """
+    mean = np.mean(reference, axis=0)
+    # mean deliberately not normalised: the angle std cutoffs are calibrated on this
+    cos = np.dot(orientations, mean)
+    return np.degrees(np.arccos(np.clip(cos, -1.0, 1.0)))
 
 
 def __return_normalized_orientation_pair(

@@ -953,3 +953,12 @@ def test_restart_cluster_missing_files(tmp_path):
     np.savetxt(dat, np.ones((1, 9)))
     with pytest.raises(FileNotFoundError, match="partial results file not found"):
         wc.restart_cluster(out, dat)
+
+
+def test_water_types_found_in_fixed_order(water_clustering_data):
+    # FCW sites also pass the looser WCW test, so WCW must not be checked first
+    Opos, Hpos, _ = water_clustering_data
+    Odata, H1, H2 = get_orientations_from_positions(Opos, Hpos)
+    wc = WaterClustering(12)
+    wc.single_clustering(Odata, H1, H2, whichH=["WCW", "HCW", "FCW"])
+    assert wc.water_type == ["FCW", "FCW"]

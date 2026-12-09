@@ -860,7 +860,11 @@ class WaterClustering:
         if self.output_file is not None:
             # rewrites the options and re-appends waters loaded by a restart
             self.save_results(self.output_file)
-        for wt in self.water_types_to_find:
+        # fixed ranking whatever the user's order: a site that is FCW must not be
+        # taken by a looser WCW or HCW test first
+        for wt in [
+            t for t in ("FCW", "HCW", "WCW", "onlyO") if t in self.water_types_to_find
+        ]:
             found: bool = False if len(Odata) < self.nsnaps else True
             while found:
                 found = False
@@ -1004,6 +1008,9 @@ class WaterClustering:
             neioc = np.count_nonzero(mask)
             # If number of elements in oxygen cluster is
             # Nsnap*0.85<Nelem<Nsnap*1.15 then ignore
+            # Only the size is checked, not spatial compactness: a spread-out
+            # cluster of the right size is accepted. An optional cutoff on the
+            # maximum distance from the cluster centre could be added here.
             if min_neioc < neioc < max_neioc:
                 if self.verbose > 0:
                     print(f"O clust {k}, size {len(clusters[clusters == k])}\n")
