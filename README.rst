@@ -54,7 +54,7 @@ Optional visualization dependencies
 -----------------------------------
 
 nglview can be installed from PyPI (:code:`pip`) or :code:`conda` or when installing CWS
-through :code:`pip` by using :code:`pip install ConservedWaterSearch[nglview]`.
+through :code:`pip` by using :code:`pip install "ConservedWaterSearch[nglview]"`.
 `PyMOL <https://pymol.org/>`_ is the recommended visualization tool for CWS and can be installed
 only using :code:`conda` or from source. PyMOL is not available via PyPI
 (:code:`pip`), but can be installed from conda-forge. If PyMOL is
@@ -78,7 +78,7 @@ and paid (licensed version) from schrodinger channel (see `here
 Matplotlib is only required for analyzing of clustering and is useful
 if default values of clustering parameters need to be fine-tuned (which
 should be relatively rarely). You can install it from :code:`pip` or :code:`conda` or
-when installing CWS through :code:`pip` by using :code:`pip install ConservedWaterSearch[debug]`.
+when installing CWS through :code:`pip` by using :code:`pip install "ConservedWaterSearch[debug]"`.
 Both matplotlib and nglview can be installed when installing CWS by using:
 
 .. code:: bash
@@ -94,13 +94,15 @@ The easiest way to use CWS is by calling :code:`WaterClustering` class. The star
 .. code:: python
 
    # imports
+   import numpy as np
    from ConservedWaterSearch.water_clustering import WaterClustering
    from ConservedWaterSearch.utils import get_orientations_from_positions
    # Number of snapshots
    Nsnap = 20
-   # load some example - trajectory should be aligned prior to extraction of atom coordinates
-   Opos = np.loadtxt("tests/data/testdataO.dat")
-   Hpos = np.loadtxt("tests/data/testdataH.dat")
+   # replace with your own data: coordinates extracted from the aligned trajectory
+   # (e.g. with WaterNetworkAnalysis), oxygens shape (N, 3), hydrogens shape (2N, 3)
+   Opos = np.loadtxt("oxygen_coordinates.dat")
+   Hpos = np.loadtxt("hydrogen_coordinates.dat")
    wc = WaterClustering(nsnaps=Nsnap)
    wc.multi_stage_reclustering(*get_orientations_from_positions(Opos, Hpos))
    print(wc.water_type)
@@ -114,8 +116,9 @@ Sometimes users might want to explicitly classify conserved water molecules. A s
 
 .. code:: python
 
+   import numpy as np
    import ConservedWaterSearch.hydrogen_orientation as HO
-   # load some example
+   # load some example (file from the tests/data folder of the repository)
    orientations = np.loadtxt("tests/data/conserved_sample_FCW.dat")
    # Run classification
    res = HO.hydrogen_orientation_analysis(

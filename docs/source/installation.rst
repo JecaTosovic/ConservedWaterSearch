@@ -43,13 +43,13 @@ Optional dependencies for visualization can be installed through PyPI (:code:`pi
 
 .. code:: bash
 
-   pip install ConservedWaterSearch[nglview]
+   pip install "ConservedWaterSearch[nglview]"
 
 To install with matplotlib for clustering plots use:
 
 .. code:: bash
 
-   pip install ConservedWaterSearch[debug]
+   pip install "ConservedWaterSearch[debug]"
 
 To install with both nglview and matplotlib use:
 

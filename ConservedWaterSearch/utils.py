@@ -685,7 +685,7 @@ def visualise_nglview(
     Args:
         water_type (list): List containing water type results from
             water clustering.
-        waterO (list): Coordiantes of Oxygen atom in water molecules.
+        waterO (list): Coordinates of Oxygen atom in water molecules.
         waterH1 (list): Coordinates of Hydrogen1 atom in water molecules.
         waterH2 (list): Coordinates of Hydrogen2 atom in water molecules.
         aligned_protein (str, optional): file name containing protein
