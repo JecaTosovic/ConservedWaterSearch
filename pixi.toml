@@ -6,22 +6,17 @@ platforms = ["linux-64", "osx-64", "osx-arm64","linux-aarch64", "win-64"]
 [dependencies]
 numpy = ">=2.0.0"
 matplotlib = "*"
-nglview = "*"
-# TODO: remove this pin when Python 3.10 support is dropped.
-# The py310 Pixi environment currently resolves nglview 3.1.4, which still
-# imports pkg_resources. setuptools 82 removed pkg_resources.
-setuptools = "<83"
+nglview = ">=4"
 scikit-learn = "*"
 pytest = "*"
 pip = "*"
 uv = "*"
+
+[feature.pymol.dependencies]
 pymol-open-source = "*"
 
 [feature.py311.dependencies]
 python = "3.11.*"
-
-[feature.py310.dependencies]
-python = "3.10.*"
 
 [feature.py312.dependencies]
 python = "3.12.*"
@@ -32,12 +27,16 @@ python = "3.13.*"
 [feature.py314.dependencies]
 python = "3.14.*"
 
+[feature.py315.dependencies]
+python = "3.15.*"
+
 [environments]
-default = { features = ["py311"] }
-py310 = { features = ["py310"] }
-py311 = { features = ["py311"] }
-py312 = { features = ["py312"] }
-py313 = { features = ["py313"] }
-py314 = { features = ["py314"] }
+default = { features = ["py311", "pymol"] }
+py311 = { features = ["py311", "pymol"] }
+py312 = { features = ["py312", "pymol"] }
+py313 = { features = ["py313", "pymol"] }
+py314 = { features = ["py314", "pymol"] }
+# shortcut: no pymol-open-source builds for Python 3.15 on conda-forge yet, add "pymol" here once they exist
+py315 = { features = ["py315"] }
 
 [tasks]

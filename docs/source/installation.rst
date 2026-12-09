@@ -3,7 +3,7 @@ Installation
 ============
 
 The default installations from PyPI and conda-forge don't include any of the optional dependencies required for visualization (see below). This is done to avoid potential conflicts with user defined PyMOL installations.
-ConservedWaterSearch requires Python 3.10+ and NumPy 2+.
+ConservedWaterSearch requires Python 3.11+ and NumPy 2+.
 
 Installation via conda
 ======================
@@ -27,13 +27,13 @@ ConservedWaterSearch can be installed via :code:`pip` from `PyPI <https://pypi.o
 Optional visualization dependencies
 ===================================
 
-`PyMOL <https://PyMOL.org/2/>`_ is required for visualization only, if so desired. If not, it's installation can be skipped. PyMOL is not available via PyPI (:code:`pip`), but can be installed from conda-forge. If PyMOL is already installed in your current ``python`` environment it can be used with CWS. If not, the free (open-source) version can be installed from `conda-forge <https://conda-forge.org/>`_ via :code:`conda` (or :code:`mamba`):
+`PyMOL <https://pymol.org/>`_ is required for visualization only, if so desired. If not, its installation can be skipped. PyMOL is not available via PyPI (:code:`pip`), but can be installed from conda-forge. If PyMOL is already installed in your current ``python`` environment it can be used with CWS. If not, the free (open-source) version can be installed from `conda-forge <https://conda-forge.org/>`_ via :code:`conda` (or :code:`mamba`):
 
 .. code:: bash
 
    conda install -c conda-forge pymol-open-source
 
-and paid (licensed version) from schrodinger channel (see `here <https://PyMOL.org/conda/>`_ for more details) via :code:`conda` (or :code:`mamba`):
+and paid (licensed version) from schrodinger channel (see `here <https://pymol.org/pymol-support/>`_ for more details) via :code:`conda` (or :code:`mamba`):
 
 .. code:: bash
 
@@ -43,36 +43,19 @@ Optional dependencies for visualization can be installed through PyPI (:code:`pi
 
 .. code:: bash
 
-   pip install ConservedWaterSearch[nglview]
+   pip install "ConservedWaterSearch[nglview]"
 
 To install with matplotlib for clustering plots use:
 
 .. code:: bash
 
-   pip install ConservedWaterSearch[debug]
+   pip install "ConservedWaterSearch[debug]"
 
 To install with both nglview and matplotlib use:
 
 .. code:: bash
 
-   pip install ConservedWaterSearch[all]
-
-Known Issues
-============
-
-:code:`AttributeError: 'super' object has no attribute '_ipython_display_'`
-Some versions of Jupyter notebook are incpompatible with ipython (`see here <https://stackoverflow.com/questions/74279848/nglview-installed-but-will-not-import-inside-juypter-notebook-via-anaconda-navig>`_). To resolve install version of :code:`ipywidgets<8` using :code:`conda`:
-
-.. code:: bash
-
-   conda install "ipywidgets <8" -c conda-forge
-
-or :code:`pip`:
-
-.. code:: bash
-
-   pip install ipywidgets==7.6.0
-
+   pip install "ConservedWaterSearch[nglview,debug]"
 
 Tests
 =====
@@ -110,7 +93,7 @@ or :code:`pip`:
 
    pip install sphinx sphinx_rtd_theme sphinxcontrib-bibtex
 
-The documentation can be build from the :code:`docs` folder:
+The documentation can be built from the :code:`docs` folder:
 
 .. code:: bash
 

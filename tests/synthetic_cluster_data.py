@@ -259,6 +259,7 @@ def write_pdb(path: str, data: np.ndarray) -> None:
             ("O", "H1", "H2"),
             ("O", "H", "H"),
             coords,
+            strict=True,
         ):
             lines.append(
                 f"ATOM  {atom_idx:5d} {atom_name:<4s} HOH A{res_idx:4d}    "

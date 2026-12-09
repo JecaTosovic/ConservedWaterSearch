@@ -138,13 +138,13 @@ def get_orientations_from_positions(
         arrays.
     """
     Odata: np.ndarray = np.asarray(coordsO)
-    if len(coordsH) > 1:
+    if len(coordsH) > 1 and len(coordsH) == 2 * len(Odata):
         H1: np.ndarray = coordsH[::2, :]
         H2: np.ndarray = coordsH[1:, :]
         H2 = H2[::2, :]
         v1: list[np.ndarray] = []
         v2: list[np.ndarray] = []
-        for o, h1, h2 in zip(Odata, H1, H2):
+        for o, h1, h2 in zip(Odata, H1, H2, strict=True):
             a: np.ndarray = h1 - o
             b: np.ndarray = h2 - o
             if (np.linalg.norm(h1 - o) > 1.2) or (np.linalg.norm(h2 - o) > 1.2):
@@ -685,7 +685,7 @@ def visualise_nglview(
     Args:
         water_type (list): List containing water type results from
             water clustering.
-        waterO (list): Coordiantes of Oxygen atom in water molecules.
+        waterO (list): Coordinates of Oxygen atom in water molecules.
         waterH1 (list): Coordinates of Hydrogen1 atom in water molecules.
         waterH2 (list): Coordinates of Hydrogen2 atom in water molecules.
         aligned_protein (str, optional): file name containing protein
@@ -742,7 +742,10 @@ def visualise_nglview(
     else:
         view = ngl.NGLWidget()
     col = {"FCW": "red", "WCW": "blue", "HCW": "green"}
-    for tip, Opos, H1pos, H2pos in zip(water_type, waterO, waterH1, waterH2):
+    # not strict: oxygen-only results have empty hydrogen lists, nothing to draw
+    for tip, Opos, H1pos, H2pos in zip(
+        water_type, waterO, waterH1, waterH2, strict=False
+    ):
         view.add_pdbid("hoh")
         view[-1].add_representation("licorice", color=col[tip])
         view[-1].set_coordinates(np.asarray([H1pos, Opos, H2pos]))

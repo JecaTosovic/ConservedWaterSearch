@@ -27,16 +27,16 @@ def test_save_results(water_clustering_setup):
         a, b, c, d = read_results(f.name)
 
         # Assertions for both scenarios
-        for i, j in zip(a, wc.water_type):
+        for i, j in zip(a, wc.water_type, strict=True):
             assert i == j
-        for i, j in zip(b, wc.waterO):
+        for i, j in zip(b, wc.waterO, strict=True):
             npt.assert_allclose(i, j)
 
         if not onlyO:
             # Additional assertions for hydrogen presence
-            for i, j in zip(c, wc.waterH1):
+            for i, j in zip(c, wc.waterH1, strict=True):
                 npt.assert_allclose(i, j)
-            for i, j in zip(d, wc.waterH2):
+            for i, j in zip(d, wc.waterH2, strict=True):
                 npt.assert_allclose(i, j)
 
 
@@ -130,11 +130,10 @@ def test_read_and_set_water_clust_options_file_not_found():
 
 
 def test_restart_cluster_onlyO():
-    with tempfile.NamedTemporaryFile(
-        mode="w+", delete=True
-    ) as partial_data_file, tempfile.NamedTemporaryFile(
-        mode="w+", delete=True
-    ) as partial_results_file:
+    with (
+        tempfile.NamedTemporaryFile(mode="w+", delete=True) as partial_data_file,
+        tempfile.NamedTemporaryFile(mode="w+", delete=True) as partial_results_file,
+    ):
         # create partial data file
         Odata = np.asarray([[0.1, 0.1, 0.1], [1.5, 1.6, 1.7], [1.9, 5.8, 5.6]])
         np.savetxt(partial_data_file.name, Odata)
@@ -184,11 +183,10 @@ def test_restart_cluster_water_types():
 def test_restart_cluster_and_create_class_from_file(water_clustering_data):
     Opos, Hpos, _ = water_clustering_data
     Odata, H1, H2 = get_orientations_from_positions(Opos, Hpos)
-    with tempfile.NamedTemporaryFile(
-        mode="w+", delete=True
-    ) as partial_data, tempfile.NamedTemporaryFile(
-        mode="w+", delete=True
-    ) as partial_results:
+    with (
+        tempfile.NamedTemporaryFile(mode="w+", delete=True) as partial_data,
+        tempfile.NamedTemporaryFile(mode="w+", delete=True) as partial_results,
+    ):
         np.savetxt(partial_data.name, np.c_[Odata, H1, H2])
         wc = WaterClustering(12)
         wc.single_clustering(Odata, H1, H2)
@@ -337,7 +335,9 @@ def test_hcw_generation_modes(dataset_name):
         h2_dirs = H2pos - Opos
         h1_dirs /= np.linalg.norm(h1_dirs, axis=1, keepdims=True)
         h2_dirs /= np.linalg.norm(h2_dirs, axis=1, keepdims=True)
-        angles = np.array([_angle_deg(h1, h2) for h1, h2 in zip(h1_dirs, h2_dirs)])
+        angles = np.array(
+            [_angle_deg(h1, h2) for h1, h2 in zip(h1_dirs, h2_dirs, strict=True)]
+        )
         assert abs(float(np.mean(angles)) - WATER_ANGLE_DEG) < 5.0
         if mode == "bimodal":
             centers = expected["orient_centers"][idx][1:]

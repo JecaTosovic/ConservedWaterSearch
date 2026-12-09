@@ -33,8 +33,6 @@ jobs:
     strategy:
       matrix:
         include:
-          - python: "3.10"
-            pixi-env: "py310"
           - python: "3.11"
             pixi-env: "py311"
           - python: "3.12"
@@ -43,6 +41,8 @@ jobs:
             pixi-env: "py313"
           - python: "3.14"
             pixi-env: "py314"
+          - python: "3.15"
+            pixi-env: "py315"
 
     steps:
     - name: Checkout Code
