@@ -276,9 +276,14 @@ def test_onlyO_mode_clustering(dataset_name):
         ("multi_stage_reclustering", "HDBSCAN"),
         ("quick_multi_stage_reclustering", "OPTICS"),
         ("quick_multi_stage_reclustering", "HDBSCAN"),
+        ("single_clustering", "HDBSCAN_GPU"),
+        ("multi_stage_reclustering", "HDBSCAN_GPU"),
+        ("quick_multi_stage_reclustering", "HDBSCAN_GPU"),
     ],
 )
 def test_clustering_all_water_types(dataset_name, clustering_func, algorithm):
+    if algorithm == "HDBSCAN_GPU":
+        pytest.importorskip("cuml")
     Odata, H1, H2 = _load_cluster_dataset(dataset_name)
     expected = expected_for(dataset_name)
     wc = WaterClustering(30)
@@ -356,3 +361,9 @@ def test_hcw_generation_modes(dataset_name):
         else:
             msg = f"Unexpected HCW mode: {mode}"
             raise AssertionError(msg)
+
+
+def test_hdbscan_gpu_without_cuml(monkeypatch):
+    monkeypatch.setattr("ConservedWaterSearch.water_clustering.CUML_HDBSCAN", None)
+    with pytest.raises(ImportError, match="cuML"):
+        WaterClustering(10, clustering_algorithm="HDBSCAN_GPU")
