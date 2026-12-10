@@ -1,3 +1,4 @@
+import copy
 import inspect
 import itertools
 import os
@@ -732,6 +733,19 @@ def test_empty_grid_round_trip(tmp_path):
     assert wc.min_samples == []
 
 
+def _state(wc):
+    return copy.deepcopy(vars(wc))
+
+
+def _assert_state(wc, state):
+    assert vars(wc).keys() == state.keys()
+    for name, value in state.items():
+        if name in ("_waterO", "_waterH1", "_waterH2"):
+            assert np.array_equal(np.asarray(getattr(wc, name)), np.asarray(value))
+        else:
+            assert getattr(wc, name) == value, name
+
+
 def _run_settings(wc):
     return (
         wc.restart_after_find,
@@ -751,16 +765,22 @@ def _run_settings(wc):
     "method",
     ["single_clustering", "multi_stage_reclustering", "quick_multi_stage_reclustering"],
 )
-def test_rejected_run_leaves_instance_unchanged(monkeypatch, method, rejected):
+def test_rejected_run_leaves_instance_unchanged(
+    tmp_path, monkeypatch, method, rejected
+):
     data = np.zeros((10, 3))
-    wc = WaterClustering(2000)
+    out, dat = _checkpointed_files(tmp_path)
+    wc = WaterClustering(2000, output_file=out, restart_data_file=dat)
     # fewer rows than nsnaps: the options are set, but nothing is clustered
     wc.single_clustering(
         data, data, data, clustering_algorithm="OPTICS", whichH=["FCW"], minsamp=5
     )
     wc._water_type, wc._waterO = ["FCW"], [np.zeros(3)]
     wc._waterH1, wc._waterH2 = [np.ones(3)], [-np.ones(3)]
-    before = _run_settings(wc)
+    wc.save_results(out)
+    np.savetxt(dat, np.ones((3, 9)))
+    files = [(tmp_path / name).read_bytes() for name in ("results.dat", "data.dat")]
+    before = _state(wc)
     single = method == "single_clustering"
     options = {"clustering_algorithm": "HDBSCAN", "whichH": ["WCW"]}
     options.update({"xi": 0.07} if single else {"xis": [0.07]})
@@ -789,7 +809,8 @@ def test_rejected_run_leaves_instance_unchanged(monkeypatch, method, rejected):
             match = "min_samples up to 1024"
     with pytest.raises(error, match=match):
         getattr(wc, method)(data, H1, data, **options)
-    assert _run_settings(wc) == before
+    _assert_state(wc, before)
+    assert [(tmp_path / n).read_bytes() for n in ("results.dat", "data.dat")] == files
 
 
 def test_empty_grid_checked_before_results_change(tmp_path):
@@ -814,8 +835,11 @@ def test_empty_grid_checked_before_results_change(tmp_path):
 
 def test_single_clustering_default_minsamp_checked_against_nsnaps():
     data = np.zeros((1, 3))
-    with pytest.raises(ValueError, match="minsamp must be between 2 and nsnaps=1"):
+    with pytest.raises(ValueError, match="nsnaps=1; use 2 or more snapshots"):
         WaterClustering(1).single_clustering(data, data, data)
+    # a minsamp given is still reported as such
+    with pytest.raises(ValueError, match="minsamp must be between 2 and nsnaps=1"):
+        WaterClustering(1).single_clustering(data, data, data, minsamp=2)
 
 
 def test_single_clustering_default_minsamp_kept_in_range():
@@ -1177,6 +1201,18 @@ def test_hdbscan_finds_a_lone_water(method):
     npt.assert_allclose(wc.waterO[0], site.mean(axis=0))
 
 
+def test_hdbscan_finds_a_lone_site_of_realistic_spread():
+    # a conserved site spreads by about 0.3-0.6 A
+    site = np.random.default_rng(0).normal(scale=0.4, size=(30, 3))
+    for method in ("single_clustering", "multi_stage_reclustering"):
+        wc = WaterClustering(30)
+        getattr(wc, method)(
+            site, None, None, clustering_algorithm="HDBSCAN", whichH=["onlyO"]
+        )
+        assert len(wc.waterO) == 1, method
+        assert np.linalg.norm(wc.waterO[0]) < 0.5, method
+
+
 @pytest.mark.parametrize("distance", [2.5, 2.8])
 @pytest.mark.parametrize("method", _RUN_METHODS)
 def test_hdbscan_close_sites_with_few_points_left(method, distance):
@@ -1402,7 +1438,7 @@ def test_water_types_of_one_call_are_not_kept():
 
 def test_run_repeats_the_last_run_method():
     Odata, H1, H2 = _first_snapshots(4)
-    wc = WaterClustering(4)
+    wc = WaterClustering(4, water_types_to_find=["FCW"], xis=[0.2])
     wc.multi_stage_reclustering(
         Odata,
         H1,
@@ -1418,6 +1454,10 @@ def test_run_repeats_the_last_run_method():
     wc.run(Odata, H1, H2)
     assert _run_settings(wc) == settings
     npt.assert_allclose(wc.waterO, waterO)
+    # neither the run method's arguments nor run() change what a later run
+    # method falls back to
+    wc.multi_stage_reclustering(Odata, H1, H2)
+    assert _run_settings(wc)[:5] == (True, "HDBSCAN", ["FCW"], [0.2], [4, 3, 2])
 
 
 @pytest.mark.parametrize("method", _RUN_METHODS)
@@ -1459,3 +1499,54 @@ def test_placeholder_xi_of_old_hdbscan_file_is_not_used(tmp_path, method):
         [0.05] if single else [0.1, 0.05, 0.01, 0.005, 0.001, 0.0005, 0.0001, 1e-05]
     )
     assert wc.min_samples == [30, 20]
+
+
+def test_run_methods_ignore_later_changes_to_given_lists():
+    data = np.zeros((1, 3))
+    xis, min_samples, water_types = [0.2, 0.03], [20, 10], ["FCW"]
+    wc = WaterClustering(
+        30, xis=xis, min_samples=min_samples, water_types_to_find=water_types
+    )
+    # neither the caller's lists nor the attributes are what run methods use
+    xis.append(0.5)
+    min_samples.append(3)
+    water_types.append("WCW")
+    wc.xis.append(0.4)
+    wc.min_samples.append(4)
+    for method in _RUN_METHODS:
+        getattr(wc, method)(data, data, data, clustering_algorithm="OPTICS")
+        assert _run_settings(wc)[2:5] == (["FCW"], [0.2, 0.03], [20, 10])
+
+
+@pytest.mark.parametrize("rejected", ["no_cuml", "cuml_limit", "columns", "hydrogens"])
+def test_rejected_restart_leaves_instance_unchanged(tmp_path, monkeypatch, rejected):
+    out, dat = _checkpointed_files(tmp_path)
+    saved = WaterClustering(
+        2000 if rejected == "cuml_limit" else 30,
+        clustering_algorithm="HDBSCAN_GPU" if "cuml" in rejected else "OPTICS",
+        numbpct_oxygen=0.7,
+        xis=[0.2],
+    )
+    saved._water_type, saved._waterO = ["FCW"], [np.zeros(3)]
+    saved._waterH1, saved._waterH2 = [np.ones(3)], [-np.ones(3)]
+    saved.save_results(out)
+    np.savetxt(dat, np.ones((10, {"columns": 4, "hydrogens": 3}.get(rejected, 9))))
+    monkeypatch.setattr(
+        "ConservedWaterSearch.water_clustering.CUML_HDBSCAN",
+        object if rejected == "cuml_limit" else None,
+    )
+    files = [(tmp_path / name).read_bytes() for name in ("results.dat", "data.dat")]
+    wc = WaterClustering(12, clustering_algorithm="HDBSCAN", water_types_to_find="WCW")
+    wc._water_type, wc._waterO = ["WCW"], [np.ones(3)]
+    wc._waterH1, wc._waterH2 = [np.zeros(3)], [np.ones(3)]
+    before = _state(wc)
+    error, match = {
+        "no_cuml": (ImportError, "requires cuML"),
+        "cuml_limit": (ValueError, "min_samples up to 1024"),
+        "columns": (ValueError, r"H1 must have shape \(N, 3\)"),
+        "hydrogens": (ValueError, "H1 and H2 have to be provided"),
+    }[rejected]
+    with pytest.raises(error, match=match):
+        wc.restart_cluster(out, dat)
+    _assert_state(wc, before)
+    assert [(tmp_path / n).read_bytes() for n in ("results.dat", "data.dat")] == files

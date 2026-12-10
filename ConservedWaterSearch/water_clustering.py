@@ -45,9 +45,9 @@ from ConservedWaterSearch.utils import (
 
 # xis OPTICS scans in multi-stage reclustering unless others are given
 _DEFAULT_XIS = (0.1, 0.05, 0.01, 0.005, 0.001, 0.0005, 0.0001, 1e-05)
-# HDBSCAN cluster_selection_epsilon (Angstrom) for a lone site: the oxygens of a
-# conserved site (sigma 0.3-0.6 A) join it within 2 A, under the 2.8 A between
-# hydrogen-bonded waters; larger values chain diffuse leftovers into false sites
+# HDBSCAN cluster_selection_epsilon (Angstrom) for a lone site, a trade-off: it
+# joins sites spread up to sigma ~0.5 A, and larger values report more waters in
+# diffuse leftovers (2.0 already reports some)
 _SITE_EPSILON = 2.0
 
 
@@ -80,6 +80,11 @@ class WaterClustering:
     while SC is very quick but results are worse and significant amount of
     waters might not be identified at all. For more details see
     :cite:`conservedwatersearch2022`.
+
+    Options changed on the instance after construction are used by
+    :py:meth:`run`, but not by the run methods, which fall back to the
+    options given to the constructor or read from a file, or to their
+    defaults.
 
     """
 
@@ -251,16 +256,17 @@ class WaterClustering:
             )
         else:
             self.min_samples = self._check_min_samples(min_samples)
-            self._given["min_samples"] = self.min_samples
+            # copies: changing the attributes or the caller's lists changes nothing
+            self._given["min_samples"] = tuple(self.min_samples)
         self.water_types_to_find, self.xis = self._check_cls_alg_and_whichH(
             clustering_algorithm,
             water_types_to_find,
             _DEFAULT_XIS if xis is None else xis,
         )
         self._given["clustering_algorithm"] = clustering_algorithm
-        self._given["water_types_to_find"] = self.water_types_to_find
+        self._given["water_types_to_find"] = tuple(self.water_types_to_find)
         if xis is not None:
-            self._given["xis"] = self.xis
+            self._given["xis"] = tuple(self.xis)
         self.normalize_orientations: bool = normalize_orientations
         self.numbpct_oxygen = numbpct_oxygen
         self.numbpct_hyd_orient_analysis = numbpct_hyd_orient_analysis
@@ -504,7 +510,9 @@ class WaterClustering:
 
         In single clustering procedure oxygen clustering is run only
         once with given ``minsamp`` and ``xi`` (if applicable - only for
-        OPTICS).
+        OPTICS). If ``minsamp`` or ``xi`` is ``None`` and several
+        ``min_samples`` or ``xis`` were given to the constructor or read
+        from a file, all of them are scanned.
 
         Options left as ``None`` fall back to the values given to
         :py:meth:`__init__` or read from a results file (see
@@ -598,7 +606,10 @@ class WaterClustering:
 
         The results read are kept and new waters are added to them. If
         ``output_file`` or ``restart_data_file`` is set, it is overwritten
-        with all results or the remaining data as clustering proceeds.
+        with all results or the remaining data as clustering proceeds. The
+        options read become the values the run methods use for arguments
+        left as ``None``. If the files are rejected, the instance is left
+        unchanged.
 
         Args:
             partial_data_file (str): File name of the file containing
@@ -625,9 +636,16 @@ class WaterClustering:
             msg = "data file not found"
             raise FileNotFoundError(msg)
         if os.path.isfile(partial_results_file):
-            self.read_and_set_water_clust_options(partial_results_file)
-            # checked before the results loaded below replace the current ones
-            Odata, H1, H2 = self._check_data(Odata, H1, H2)
+            # attributes are replaced, not changed in place, so a shallow copy
+            # restores the instance when the files are rejected
+            previous = dict(vars(self))
+            try:
+                self.read_and_set_water_clust_options(partial_results_file)
+                # checked before the results loaded below replace the current ones
+                Odata, H1, H2 = self._check_data(Odata, H1, H2)
+            except BaseException:
+                vars(self).update(previous)
+                raise
             self._water_type, self._waterO, self._waterH1, self._waterH2 = read_results(
                 partial_results_file
             )
@@ -644,8 +662,7 @@ class WaterClustering:
         """Reads clustering options from file.
 
         Reads all class clustering options from save file and sets
-        the parameters. Reads all parameters except clustering protocol
-        and protocol parameters. The run methods then fall back to the
+        the parameters. The run methods then fall back to the
         clustering algorithm, water types, xis and min_samples read, as if
         they were given to the constructor; the single xi 0.0 that earlier
         versions saved for HDBSCAN runs counts as no xis given.
@@ -694,7 +711,7 @@ class WaterClustering:
                 self._given["xis"] = self.xis
             # a placeholder nsnaps=1 has no grid
             if self.min_samples:
-                self._given["min_samples"] = self.min_samples
+                self._given["min_samples"] = tuple(self.min_samples)
         else:
             error_msg = "output file not found"
             raise FileNotFoundError(error_msg)
@@ -705,6 +722,9 @@ class WaterClustering:
         file_name: str,
     ) -> WaterClustering:
         """Create a :py:class:`WaterClustering` class from a file.
+
+        The options read from the file become the values the run methods use
+        for arguments left as ``None``.
 
         Args:
             file_name (str): Results or partial results file from which
@@ -727,6 +747,8 @@ class WaterClustering:
         The restarted run keeps checkpointing into the two files given:
         ``partial_output`` and ``partial_data_file`` are overwritten as
         new waters are found, so they can be used for a further restart.
+        The options read become the values the run methods use for
+        arguments left as ``None``.
 
         Args:
             partial_output (str): Partial results file from which
@@ -1330,6 +1352,12 @@ class WaterClustering:
             # checked again: nsnaps may have been read from a file since
             min_samples = self._check_min_samples(self._given["min_samples"])
         else:
+            if minsamp is None and self.nsnaps < 2:
+                msg = (
+                    f"no min_samples of 2 or more for nsnaps={self.nsnaps};"
+                    " use 2 or more snapshots"
+                )
+                raise ValueError(msg)
             if minsamp is None:
                 # kept in range, so a large numbpct_oxygen does not reject a
                 # minsamp nobody gave
