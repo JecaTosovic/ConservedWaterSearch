@@ -7,6 +7,7 @@ import shutil
 import tempfile
 import warnings
 from collections import Counter
+from pathlib import Path
 
 import numpy as np
 import numpy.testing as npt
@@ -62,7 +63,7 @@ def test_delete_data_not_restart(
     npt.assert_array_equal(H1new, H1[:1])
     npt.assert_array_equal(H2new, H2[:1])
     # without a restart data file the remaining data is not written anywhere
-    wc._save_intermediate_data(Onew, H1new, H2new)
+    wc._save_intermediate_data(Onew, H1new, H2new, (0, 0))
     assert os.listdir(tmp_path) == []
 
 
@@ -76,7 +77,7 @@ def test_delete_data_onlyO(water_clustering_setup_for_deletion):
     npt.assert_array_equal(Odata, original)
     # deleting writes nothing; the checkpoint then saves the oxygens left
     assert not os.path.exists(dat_name)
-    wc._save_intermediate_data(Onew, H1new, H2new)
+    wc._save_intermediate_data(Onew, H1new, H2new, (0, 0))
     npt.assert_array_equal(np.loadtxt(dat_name, ndmin=2), Odata[1:2])
 
 
@@ -87,7 +88,7 @@ def test_delete_data_all_waters(water_clustering_setup_for_deletion):
     npt.assert_array_equal(H1new, H1[:1])
     npt.assert_array_equal(H2new, H2[:1])
     assert not os.path.exists(dat_name)
-    wc._save_intermediate_data(Onew, H1new, H2new)
+    wc._save_intermediate_data(Onew, H1new, H2new, (0, 0))
     # one row: oxygen, then both hydrogen orientations
     npt.assert_array_equal(np.loadtxt(dat_name, ndmin=2), np.c_[Odata, H1, H2][:1])
 
@@ -553,14 +554,18 @@ def test_checkpoint_after_each_water(tmp_path, monkeypatch):
     monkeypatch.setattr(WaterClustering, "_save_intermediate_data", checkpoint)
     wc = WaterClustering(30, output_file=out, restart_data_file=dat)
     wc.multi_stage_reclustering(Odata, H1, H2, clustering_algorithm="HDBSCAN")
-    assert len(checkpoints) >= 7
-    # a scan starts with a checkpoint of every row and no water
+    assert len(checkpoints) >= 8
+    # a scan starts with a checkpoint of every row and no water, and ends with
+    # one as the last water's
     (types, *_), data = checkpoints[0]
     left = Counter(map(tuple, np.c_[Odata, H1, H2]))
     assert types == []
     assert Counter(map(tuple, data)) == left
+    for got, expected in zip(checkpoints[-1][0], checkpoints[-2][0], strict=True):
+        npt.assert_array_equal(got, expected)
+    npt.assert_array_equal(checkpoints[-1][1], checkpoints[-2][1])
     n_saved = 0
-    for (types, waterO, waterH1, waterH2), data in checkpoints[1:]:
+    for (types, waterO, waterH1, waterH2), data in checkpoints[1:-1]:
         # the results file holds every water found so far, one site more each time
         assert len(types) > n_saved
         n_saved = len(types)
@@ -1320,7 +1325,7 @@ def test_hdbscan_lone_site_is_found_whole(tmp_path, method):
     # every oxygen of the site is in the water, and no row is left
     npt.assert_allclose(wc.waterO, [site.mean(axis=0)])
     with open(dat) as f:
-        assert f.read() == "# waters 1\n"
+        assert f.read() == "# waters 1 finished\n"
 
 
 def test_cluster_size_window_excludes_both_ends():
@@ -1919,18 +1924,22 @@ def test_run_methods_ignore_later_changes_to_given_lists():
             setting.append(value)
 
 
-_BAD_COUNTS = {
-    "fewer_waters": "waters 2",
+_BAD_HEADERS = {
+    "fewer_waters": "waters 2 next FCW 0",
     "count_missing": "waters",
-    "count_text": "waters x",
-    "count_float": "waters 1.0",
-    "count_negative": "waters -1",
+    "count_text": "waters x finished",
+    "count_float": "waters 1.0 finished",
+    "count_negative": "waters -1 finished",
+    "position_missing": "waters 1",
+    "position_cut": "waters 1 next FCW",
+    "position_type": "waters 1 next onlyO 0",
+    "position_index": "waters 1 next WCW 999",
 }
 
 
 @pytest.mark.parametrize(
     "rejected",
-    ["no_cuml", "cuml_limit", "columns", "hydrogens", "result_line", *_BAD_COUNTS],
+    ["no_cuml", "cuml_limit", "columns", "hydrogens", "result_line", *_BAD_HEADERS],
 )
 def test_rejected_restart_leaves_instance_unchanged(tmp_path, monkeypatch, rejected):
     out, dat = _checkpointed_files(tmp_path)
@@ -1950,7 +1959,7 @@ def test_rejected_restart_leaves_instance_unchanged(tmp_path, monkeypatch, rejec
     np.savetxt(
         dat,
         np.ones((10, {"columns": 4, "hydrogens": 3}.get(rejected, 9))),
-        header=_BAD_COUNTS.get(rejected, ""),
+        header=_BAD_HEADERS.get(rejected, ""),
     )
     monkeypatch.setattr(
         "ConservedWaterSearch.water_clustering.CUML_HDBSCAN",
@@ -1969,7 +1978,9 @@ def test_rejected_restart_leaves_instance_unchanged(tmp_path, monkeypatch, rejec
         "result_line": (ValueError, "could not convert string to float: 'x'"),
         # one water in the results file, two when the data file was saved
         "fewer_waters": (ValueError, "holds 1 waters, fewer than the 2"),
-    }.get(rejected, (ValueError, r"starts with '# waters[^']*', not '# waters N'"))
+        "position_type": (ValueError, "goes on with onlyO at min_samples index 0,"),
+        "position_index": (ValueError, "goes on with WCW at min_samples index 999,"),
+    }.get(rejected, (ValueError, r"starts with '# waters[^']*', not '# waters N next"))
     with pytest.raises(error, match=match):
         wc.restart_cluster(out, dat)
     _assert_state(wc, before)
@@ -2177,6 +2188,63 @@ def test_restart_after_a_crash_before_the_first_water(tmp_path, monkeypatch, bef
             run()
     wc = WaterClustering.create_from_files_and_restart(out, dat)
     _assert_same_results(wc, reference)
+
+
+def _unit(v):
+    return v / np.linalg.norm(v, axis=-1, keepdims=True)
+
+
+def _sites_and_noise(seed):
+    """1 to 5 sites, FCW or random orientations, and uniform noise in a 12 A box."""
+    rng = np.random.default_rng(seed)
+    angle = np.deg2rad(WATER_ANGLE_DEG)
+
+    def orientations(fcw, n):
+        if fcw:
+            jitter = rng.normal(scale=0.03, size=(2, n, 3))
+            h1 = _unit(np.array([1.0, 0, 0]) + jitter[0])
+            return h1, _unit(np.array([np.cos(angle), np.sin(angle), 0]) + jitter[1])
+        h1 = _unit(rng.normal(size=(n, 3)))
+        t = _unit(np.cross(h1, rng.normal(size=(n, 3))))
+        return h1, np.cos(angle) * h1 + np.sin(angle) * t
+
+    rows = []
+    for _ in range(rng.integers(1, 6)):
+        n = int(rng.integers(22, 31))
+        centre = rng.uniform(0, 12, size=3)
+        Odata = centre + rng.normal(scale=rng.choice([0.1, 0.3, 0.5]), size=(n, 3))
+        rows.append((Odata, *orientations(rng.random() < 0.6, n)))
+    n = int(rng.choice([0, 3, 10, 20, 26, 28, 40, 80, 150]))
+    Odata = rng.uniform(0, 12, size=(n, 3))
+    rows.append((Odata, *orientations(False, n)))
+    return [np.vstack(arrays) for arrays in zip(*rows, strict=True)]
+
+
+@pytest.mark.parametrize("method", _RUN_METHODS)
+def test_restart_from_any_checkpoint_ends_as_the_run(tmp_path, monkeypatch, method):
+    # a set on which scanning the rows left again from the first water type and
+    # min_samples finds other waters, in every mode
+    data = _sites_and_noise(28)
+    out, dat = _checkpointed_files(tmp_path)
+    checkpoints = []
+
+    def kept_checkpoint(self, *args):
+        _save_intermediate_data(self, *args)
+        checkpoints.append([Path(name).read_text() for name in (out, dat)])
+
+    with monkeypatch.context() as m:
+        m.setattr(WaterClustering, "_save_intermediate_data", kept_checkpoint)
+        wc = WaterClustering(30, output_file=out, restart_data_file=dat)
+        getattr(wc, method)(*data, clustering_algorithm="HDBSCAN")
+    # the first as the scan starts, then one after each water found and one of
+    # the finished run, from which a restart adds nothing
+    assert len(checkpoints) >= 2
+    for files in checkpoints:
+        for name, text in zip((out, dat), files, strict=True):
+            Path(name).write_text(text)
+        _assert_same_results(
+            WaterClustering.create_from_files_and_restart(out, dat), wc
+        )
 
 
 def test_hdbscan_gpu_gets_rows_in_one_order(monkeypatch):

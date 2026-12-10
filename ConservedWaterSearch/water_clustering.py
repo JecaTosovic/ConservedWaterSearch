@@ -263,8 +263,10 @@ class WaterClustering:
                 ``None`` restarting is not possible and no restart file
                 is generated. Both ``restart_data_file`` and
                 ``output_file`` have to be provided for clustering
-                restarting. The file starts with a comment line
-                ``# waters N``, so it is never empty. Defaults to None.
+                restarting. The file starts with a comment line,
+                ``# waters N next TYPE K`` or ``# waters N finished`` (see
+                :py:meth:`restart_cluster`), so it is never empty. Defaults
+                to None.
             output_file (str | None, optional): If ``None`` results are
                 not saved to a file. If string is provided results
                 (including temporary results) are saved to a file with
@@ -637,20 +639,22 @@ class WaterClustering:
         """Read the options and results and restart the clustering procedure.
 
         The results read are kept and new waters are added to them. The data
-        file starts with a comment line ``# waters N``, so it is never empty:
-        N is the number of waters the results file held when the data file
-        was written. Waters past N, written by a run that stopped before its
-        next checkpoint, are dropped and found again, so after a crash the
-        restart continues from the last complete checkpoint with no water
-        lost or repeated; a results file with fewer than N waters is
-        rejected. Multi-stage reclustering then gives the result of an
-        uninterrupted run; quick multi-stage reclustering and single
-        clustering scan the rows left again from the start, so their result
-        can differ. If ``output_file`` or ``restart_data_file`` is set, it
-        is overwritten with all results or the remaining data as clustering
-        proceeds. The options read become the values the run methods use for
-        arguments left as ``None``. If the files are rejected, the instance
-        is left unchanged.
+        file starts with a comment line, ``# waters N next TYPE K`` or
+        ``# waters N finished``, so it is never empty: N is the number of
+        waters the results file held when the data file was written, and the
+        scan goes on with water type TYPE at index K of ``min_samples``, or
+        not at all once the run finished. Waters past N, written by a run
+        that stopped before its next checkpoint, are dropped and found again,
+        and a results file with fewer than N waters is rejected. So after a
+        crash at any moment, a restart goes on from the last complete
+        checkpoint and ends with the waters of an uninterrupted run, none
+        lost or repeated. Data files of earlier versions have no such line:
+        every water read is kept and the scan starts over. If
+        ``output_file`` or ``restart_data_file`` is set, it is overwritten
+        with all results or the remaining data as clustering proceeds. The
+        options read become the values the run methods use for arguments
+        left as ``None``. If the files are rejected, the instance is left
+        unchanged.
 
         Args:
             partial_data_file (str): File name of the file containing
@@ -662,16 +666,18 @@ class WaterClustering:
         if os.path.isfile(partial_data_file):
             with open(partial_data_file) as f:
                 first = f.readline()
-            # waters the results file held at this checkpoint; files of earlier
-            # versions have no count, and every water read is kept
-            count = re.fullmatch(r"# waters\s+(\d+)\s*", first)
-            if count is None and first.startswith("# waters"):
+            # the waters the results file held at this checkpoint and where the
+            # scan goes on; files of earlier versions keep every water and start over
+            header = re.fullmatch(
+                r"# waters\s+(\d+)\s+(?:next\s+(\S+)\s+(\d+)|finished)\s*", first
+            )
+            if header is None and first.startswith("# waters"):
                 msg = (
                     f"{partial_data_file} starts with {first.strip()!r}, not"
-                    " '# waters N' with N the number of waters saved"
+                    " '# waters N next TYPE K' or '# waters N finished'"
                 )
                 raise ValueError(msg)
-            n_saved = None if count is None else int(count[1])
+            n_saved = None if header is None else int(header[1])
             with warnings.catch_warnings():
                 # the last water found can consume all data, leaving the file
                 # empty; zero rows then pass through below without clustering
@@ -704,6 +710,19 @@ class WaterClustering:
                         " saved with: the files are not of one run"
                     )
                     raise ValueError(msg)
+                # the water type and min_samples index are those of the file's options
+                types, start = self._scan_types(), (0, 0)
+                if header is not None and header[2] is None:
+                    start = (len(types), 0)
+                elif header is not None:
+                    if header[2] not in types or int(header[3]) > len(self.min_samples):
+                        msg = (
+                            f"{partial_data_file} goes on with {header[2]} at"
+                            f" min_samples index {header[3]}, which the options in"
+                            f" {partial_results_file} do not have"
+                        )
+                        raise ValueError(msg)
+                    start = (types.index(header[2]), int(header[3]))
             except BaseException:
                 vars(self).update(previous)
                 raise
@@ -719,7 +738,7 @@ class WaterClustering:
             msg = "partial results file not found"
             raise FileNotFoundError(msg)
         # not self.run(), which would discard the results loaded above
-        self._scan_clustering_params(Odata, H1, H2)
+        self._scan_clustering_params(Odata, H1, H2, start)
 
     def read_and_set_water_clust_options(self, file_name: str) -> None:
         """Reads clustering options from file.
@@ -1032,34 +1051,35 @@ class WaterClustering:
                 )
         return water_clusters
 
-    def _scan_clustering_params(
-        self,
-        Odata,
-        H1=None,
-        H2=None,
-    ):
+    def _scan_clustering_params(self, Odata, H1=None, H2=None, start=(0, 0)):
+        """Scan for waters from ``start``, indices into the water types and grid.
+
+        A checkpoint records where an uninterrupted run goes on from, so a
+        restart from it resumes there and ends as that run would.
+        """
         if self.output_file is not None:
             # rewrites the options and re-appends waters loaded by a restart
             self.save_results(self.output_file)
         # a first checkpoint, so a restart never takes a data file of another run;
         # after the results file, as every checkpoint
         if self.restart_data_file is not None:
-            self._save_intermediate_data(Odata, H1, H2)
+            self._save_intermediate_data(Odata, H1, H2, start)
         # digests of (orientations, water types) whose analysis found no water;
         # options can change between scans, so each scan starts empty
         self._failed_analyses: set[tuple[bytes, tuple]] = set()
         # HDBSCAN variants have no xi: one pass, keeping the user's xis for OPTICS
         xis = self.xis if self.clustering_algorithm == "OPTICS" else (0.0,)
-        # fixed ranking whatever the user's order: a site that is FCW must not be
-        # taken by a looser WCW or HCW test first
-        for wt in [
-            t for t in ("FCW", "HCW", "WCW", "onlyO") if t in self.water_types_to_find
-        ]:
+        types = self._scan_types()
+        for w in range(start[0], len(types)):
+            wt = types[w]
+            # a restart's first pass goes on where its run stopped
+            first = start[1] if w == start[0] else 0
             found: bool = self._enough_rows(len(Odata))
             while found:
                 found = False
                 # loop over minsamps- from N(snapshots) to 0.75*N(snapshots)
-                for i in self.min_samples:
+                for k in range(first, len(self.min_samples)):
+                    i = self.min_samples[k]
                     # sklearn rejects a min_samples above the number of rows
                     if i > len(Odata):
                         continue
@@ -1143,13 +1163,24 @@ class WaterClustering:
                             if self.output_file is not None:
                                 self.save_results(self.output_file)
                             if self.restart_data_file is not None:
-                                self._save_intermediate_data(Odata, H1, H2)
+                                # an uninterrupted run goes on with the grid again
+                                # (MSRC) or with its next value
+                                self._save_intermediate_data(
+                                    Odata,
+                                    H1,
+                                    H2,
+                                    (w, 0 if self.restart_after_find else k + 1),
+                                )
                             break
                     enough = self._enough_rows(len(Odata))
                     if (found and self.restart_after_find) or not enough:
                         break
+                first = 0
                 if not self.restart_after_find or not self._enough_rows(len(Odata)):
                     break
+        if self.restart_data_file is not None:
+            # finished, so a restart from these files adds nothing
+            self._save_intermediate_data(Odata, H1, H2, (len(types), 0))
         if (self.debugH == 1 or self.debugO == 1) and self.plotend:
             plt = _check_mpl_installation()
             plt.show()
@@ -1615,16 +1646,26 @@ class WaterClustering:
         # -0.0 as 0.0, so + 0.0 makes them one, whichever order they were given in
         return [None if a is None else a[order] + 0.0 for a in data]
 
-    def _save_intermediate_data(self, Oxygen, H1, H2) -> None:
+    def _save_intermediate_data(self, Oxygen, H1, H2, position) -> None:
         if self.restart_data_file is not None:
             if H1 is not None and H2 is not None:
                 data = np.c_[Oxygen, H1, H2]
             else:
                 data = np.c_[Oxygen]
-            # the waters the results file holds now; a restart drops any written
-            # after this, before a crash, as their rows are still in this file
+            # the waters the results file holds now, as a restart drops any written
+            # after this, and where the scan goes on, past the last type when done
+            types = self._scan_types()
+            w, k = position
+            scan = f"next {types[w]} {k}" if w < len(types) else "finished"
             with _replacing(self.restart_data_file) as tmp_name:
-                np.savetxt(tmp_name, data, header=f"waters {len(self._waterO)}")
+                np.savetxt(tmp_name, data, header=f"waters {len(self._waterO)} {scan}")
+
+    def _scan_types(self):
+        # fixed ranking whatever the user's order: a site that is FCW must not be
+        # taken by a looser WCW or HCW test first
+        return [
+            t for t in ("FCW", "HCW", "WCW", "onlyO") if t in self.water_types_to_find
+        ]
 
     def _add_water_solutions(
         self,
