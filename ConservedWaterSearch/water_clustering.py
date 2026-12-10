@@ -14,7 +14,6 @@ except ImportError:
 
 import copy
 import hashlib
-import itertools
 import numbers
 import os
 import shutil
@@ -37,9 +36,9 @@ from ConservedWaterSearch.utils import (
 
 # xis OPTICS scans in multi-stage reclustering unless others are given
 _DEFAULT_XIS = (0.1, 0.05, 0.01, 0.005, 0.001, 0.0005, 0.0001, 1e-05)
-# HDBSCAN cluster_selection_epsilon (Angstrom) for a lone site, a trade-off: it
-# joins sites spread up to sigma ~0.5 A, and larger values report more waters in
-# diffuse leftovers (2.0 already reports some)
+# HDBSCAN cluster_selection_epsilon (Angstrom) a lone site is refit with, a
+# trade-off: it joins sites spread up to sigma ~0.5 A, and larger values report
+# more waters in diffuse leftovers (2.0 already reports some)
 _SITE_EPSILON = 2.0
 
 
@@ -994,11 +993,6 @@ class WaterClustering:
         self._failed_analyses: set[tuple[bytes, tuple]] = set()
         # HDBSCAN variants have no xi: one pass, keeping the user's xis for OPTICS
         xis = self.xis if self.clustering_algorithm == "OPTICS" else (0.0,)
-        # HDBSCAN labels only the densest points of a lone site; a second pass
-        # over min_samples retries it with all points within _SITE_EPSILON labelled
-        epsilons = (
-            (0.0,) if self.clustering_algorithm == "OPTICS" else (0.0, _SITE_EPSILON)
-        )
         # fixed ranking whatever the user's order: a site that is FCW must not be
         # taken by a looser WCW or HCW test first
         for wt in [
@@ -1008,7 +1002,7 @@ class WaterClustering:
             while found:
                 found = False
                 # loop over minsamps- from N(snapshots) to 0.75*N(snapshots)
-                for epsilon, i in itertools.product(epsilons, self.min_samples):
+                for i in self.min_samples:
                     if self.clustering_algorithm == "OPTICS":
                         clust: OPTICS | HDBSCAN = OPTICS(
                             min_samples=int(i), n_jobs=self.njobs
@@ -1019,18 +1013,13 @@ class WaterClustering:
                         # recalculate reachability - OPTICS reachability has
                         # to be recaculated when changing minsamp
                         if self.clustering_algorithm in ("HDBSCAN", "HDBSCAN_GPU"):
-                            if epsilon and len(Odata) >= self.nsnaps * 2:
-                                continue
                             clust = self._fit_hdbscan(Odata, i)
                             clusters: np.ndarray = clust.labels_
-                            if epsilon:
-                                # only a single cluster, the root of the tree, is
-                                # refit: sklearn merges clusters split closer than
-                                # epsilon, and fails doing so (scikit-learn#35473)
-                                if np.unique(clusters[clusters != -1]).size != 1:
-                                    continue
-                                clust = self._fit_hdbscan(Odata, i, epsilon)
-                                clusters = clust.labels_
+                            # a lone site: the plain fit labels only its densest
+                            if len(Odata) < self.nsnaps * 2 and (
+                                np.unique(clusters[clusters != -1]).size == 1
+                            ):
+                                clust, clusters = self._refit_lone_site(Odata, i, clust)
                         elif self.clustering_algorithm == "OPTICS":
                             clusters = cluster_optics_xi(
                                 reachability=clust.reachability_,  # type: ignore
@@ -1119,6 +1108,26 @@ class WaterClustering:
             clust.fit(Odata - Odata.mean(axis=0))
         return clust
 
+    def _refit_lone_site(self, Odata, min_samples, clust):
+        """Return the fit and labels to use for a lone site HDBSCAN found.
+
+        The plain fit labels only the densest points of a lone site, often
+        enough to pass the size check, so the refit that labels every point
+        within ``_SITE_EPSILON`` is tried first and used when it gives a
+        single cluster of an accepted size. Only a single cluster, the root
+        of the tree, is refit: sklearn merges clusters split closer than
+        epsilon, and fails doing so (scikit-learn#35473).
+        """
+        refit = self._fit_hdbscan(Odata, min_samples, _SITE_EPSILON)
+        labelled = refit.labels_[refit.labels_ != -1]
+        if np.unique(labelled).size == 1 and (
+            self.nsnaps * self.numbpct_oxygen
+            < labelled.size
+            < self.nsnaps * (2 - self.numbpct_oxygen)
+        ):
+            return refit, refit.labels_
+        return clust, clust.labels_
+
     def _analyze_oxygen_clustering(
         self,
         Odata: np.ndarray,
@@ -1172,9 +1181,6 @@ class WaterClustering:
             # Only the size is checked, not spatial compactness: a spread-out
             # cluster of the right size is accepted. An optional cutoff on the
             # maximum distance from the cluster centre could be added here.
-            # The lower end is strict: HDBSCAN's plain fit of a lone site labels
-            # exactly min_cluster_size points, and rejecting that size triggers
-            # the lone-site refit that labels the whole site.
             if min_neioc < neioc < max_neioc:
                 if self.verbose > 0:
                     print(f"O clust {k}, size {len(clusters[clusters == k])}\n")

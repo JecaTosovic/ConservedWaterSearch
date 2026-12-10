@@ -23,6 +23,7 @@ from tests.synthetic_cluster_data import (
     DATASET_CONFIGS,
     N_SNAPSHOTS,
     N_WATERS,
+    SCATTERED_CONFIG,
     WATER_ANGLE_DEG,
     expected_for,
     generate_dataset,
@@ -256,7 +257,11 @@ def test_restart_cluster_and_create_class_from_file(
 
 
 def _load_cluster_dataset(dataset_name):
-    data, _ = generate_dataset(DATASET_CONFIGS[dataset_name]["seed"])
+    return _orientations(generate_dataset(**DATASET_CONFIGS[dataset_name])[0])
+
+
+def _orientations(data):
+    """Oxygens and both hydrogen orientations of generated rows."""
     Opos = data[:, :3]
     H1pos = data[:, 3:6]
     H2pos = data[:, 6:9]
@@ -332,11 +337,14 @@ def test_clustering_all_water_types(request, dataset_name, clustering_func, algo
                 pytest.mark.xfail(reason="MSRC depends on cluster order")
             )
     Odata, H1, H2 = _load_cluster_dataset(dataset_name)
-    expected = expected_for(dataset_name)
     wc = WaterClustering(30)
     func = getattr(wc, clustering_func)
     func(Odata, H1, H2, clustering_algorithm=algorithm)
+    _assert_built_result(wc, expected_for(dataset_name))
 
+
+def _assert_built_result(wc, expected):
+    """Every site gives one water of its built type per built state."""
     mapping = _match_results_to_centers(wc, expected["centers"])
     for water_idx, result_indices in mapping.items():
         # one water of the built type for each state the site was built with
@@ -354,11 +362,39 @@ def test_clustering_all_water_types(request, dataset_name, clustering_func, algo
         assert sorted(found) == list(range(len(states)))
 
 
+@pytest.mark.parametrize(
+    ("method", "algorithm"),
+    [
+        ("multi_stage_reclustering", "HDBSCAN"),
+        ("single_clustering", "HDBSCAN"),
+        ("single_clustering", "OPTICS"),
+    ],
+)
+def test_scattered_sites_give_the_built_result(method, algorithm):
+    # random scatter, which 30 snapshots cannot take, at 500 snapshots
+    data, expected = generate_dataset(**SCATTERED_CONFIG)
+    wc = WaterClustering(SCATTERED_CONFIG["n_snapshots"])
+    getattr(wc, method)(*_orientations(data), clustering_algorithm=algorithm)
+    _assert_built_result(wc, expected)
+
+
+@pytest.mark.parametrize("seed", [0, 2, 3])
+def test_hdbscan_msrc_finds_the_last_site_whole(seed):
+    # with these seeds the plain fit took the last site left with 25 of its 30
+    # oxygens, and the analysis of those split a WCW state into more waters
+    data, expected = generate_dataset(seed, DATASET_CONFIGS["set1"]["sites"])
+    wc = WaterClustering(30)
+    wc.multi_stage_reclustering(*_orientations(data), clustering_algorithm="HDBSCAN")
+    _assert_built_result(wc, expected)
+
+
 @pytest.mark.parametrize("dataset_name", sorted(DATASET_CONFIGS.keys()))
 def test_sites_are_built_as_described(dataset_name):
-    data, expected = generate_dataset(DATASET_CONFIGS[dataset_name]["seed"])
+    config = DATASET_CONFIGS[dataset_name]
+    data, expected = generate_dataset(**config)
     assert expected["types"] == ["FCW", "HCW", "HCW", "WCW", "WCW", "WCW"]
     for idx, states in enumerate(expected["pairs"]):
+        assert len(states) == config["sites"][idx][1]
         # rows by snapshot; snapshot s takes state s % len(states)
         water = data[idx::N_WATERS]
         assert len(water) == N_SNAPSHOTS
@@ -372,12 +408,15 @@ def test_sites_are_built_as_described(dataset_name):
             assert _angle_deg(row[3:6] - row[:3], h1) < 3.5
             assert _angle_deg(row[6:9] - row[:3], h2) < 3.5
         if expected["types"][idx] == "HCW":
-            # the first hydrogen is shared, the second takes 3 states 120 deg apart
-            # around it, so 114 deg from each other
-            assert len(states) == 3
+            # the first hydrogen is shared, the second takes 2 or 3 states evenly
+            # spaced around it, 180 or 120 deg apart, so 151 or 114 deg from
+            # each other
+            assert len(states) in (2, 3)
             assert all(np.array_equal(h1, states[0][0]) for h1, _ in states)
             for (_, a), (_, b) in itertools.combinations(states, 2):
-                assert _angle_deg(a, b) == pytest.approx(114.0, abs=0.1)
+                assert _angle_deg(a, b) == pytest.approx(
+                    {2: 151.0, 3: 114.0}[len(states)], abs=0.1
+                )
         elif expected["types"][idx] == "WCW":
             # no direction shared between the two states, and none of the other
             # state's at a water angle
@@ -1256,6 +1295,43 @@ def test_hdbscan_finds_a_lone_water(method):
     npt.assert_allclose(wc.waterO[0], site.mean(axis=0))
 
 
+@pytest.mark.parametrize("method", ["single_clustering", "multi_stage_reclustering"])
+def test_hdbscan_lone_site_is_found_whole(tmp_path, method):
+    # in the order the run sorts it into, the plain fit at min_samples 24 labels
+    # 25 of the 30 oxygens: more than min_cluster_size, so it would pass the
+    # size check on its own
+    site = np.random.default_rng(9).normal(scale=0.3, size=(30, 3))
+    site = site[np.lexsort(site.T[::-1])]
+    dat = str(tmp_path / "data.dat")
+    wc = WaterClustering(30, restart_data_file=dat)
+    assert np.count_nonzero(wc._fit_hdbscan(site, 24).labels_ == 0) == 25
+    getattr(wc, method)(
+        site, None, None, clustering_algorithm="HDBSCAN", whichH="onlyO"
+    )
+    # every oxygen of the site is in the water, and no row is left
+    npt.assert_allclose(wc.waterO, [site.mean(axis=0)])
+    assert os.path.getsize(dat) == 0
+
+
+def test_hdbscan_lone_site_keeps_plain_fit_when_refit_is_too_big():
+    # a halo of 12 oxygens 1.5 A out: at min_samples 30 the plain fit labels the
+    # 25 densest oxygens, the refit all 42, too many, so the plain fit is used
+    rng = np.random.default_rng(5)
+    site = rng.normal(scale=0.3, size=(30, 3))
+    halo = rng.normal(size=(12, 3))
+    halo *= 1.5 / np.linalg.norm(halo, axis=1, keepdims=True)
+    wc = WaterClustering(30)
+    wc.multi_stage_reclustering(
+        np.vstack([site, halo]),
+        None,
+        None,
+        clustering_algorithm="HDBSCAN",
+        whichH="onlyO",
+    )
+    assert wc.water_type == ["O_clust"]
+    assert np.linalg.norm(wc.waterO[0]) < 0.2
+
+
 def test_hdbscan_finds_a_lone_site_of_realistic_spread():
     # a conserved site spreads by about 0.3-0.6 A
     site = np.random.default_rng(0).normal(scale=0.4, size=(30, 3))
@@ -1303,9 +1379,9 @@ def test_hdbscan_gpu_gets_site_epsilon(monkeypatch):
     wc.single_clustering(Odata, H1, H2)
     assert wc.water_type == ["FCW"]
     npt.assert_allclose(wc.waterO[0], site.mean(axis=0))
-    # the plain fit labels too few points of the lone site, so the retry pass
-    # refits its single cluster with every point within 2 A labelled
-    assert [c["cluster_selection_epsilon"] for c in calls] == [0.0, 0.0, 2.0]
+    # the plain fit of the lone site gives a single cluster, so it is refit at
+    # once with every point within 2 A labelled, and that refit is used
+    assert [c["cluster_selection_epsilon"] for c in calls] == [0.0, 2.0]
     for call in calls:
         assert call["allow_single_cluster"]
         assert call["min_samples"] == 23
@@ -1816,3 +1892,46 @@ def test_hdbscan_gpu_gets_rows_in_one_order(monkeypatch):
     for X, permuted_X in zip(fits, permuted_fits, strict=True):
         assert np.array_equal(X, permuted_X)
     _assert_same_results(wc, reference)
+
+
+@pytest.mark.parametrize("algorithm", ["OPTICS", "HDBSCAN"])
+def test_rows_with_the_same_oxygen_in_any_order(algorithm):
+    # pairs of rows share their oxygen and differ in their hydrogens, so only
+    # the hydrogens put them in one order
+    Odata, H1, H2 = _four_sites()
+    Odata = Odata.reshape(N_SNAPSHOTS, -1, 3)
+    Odata[1::2] = Odata[0::2]
+    data = [Odata.reshape(-1, 3), H1, H2]
+    runs = []
+    for seed in (None, 0, 1):
+        rows = data if seed is None else _permuted(data, seed)
+        wc = WaterClustering(30, clustering_algorithm=algorithm)
+        wc.multi_stage_reclustering(*rows)
+        runs.append(wc)
+    assert set(runs[0].water_type) == {"FCW", "HCW", "WCW"}
+    for wc in runs[1:]:
+        _assert_same_results(wc, runs[0])
+
+
+def test_rows_are_sorted_by_oxygen_then_hydrogens(tmp_path):
+    # the rows left once the site is found, in the order they are saved in: by
+    # oxygen x, y, z, then H1 x, y, z, then H2 x, y, z; each row first differs
+    # from the one above at one key, and a later key orders them the other way
+    left = np.array(
+        [
+            [50, 0, 0, 0, 0, 1, 0, 0, 1],
+            [50, 0, 0, 0, 0, 1, 1, 0, 0],
+            [50, 0, 0, 1, 0, 0, 0, 0, 0],
+            [50, 0, 1, 0, 0, 0, 0, 0, 0],
+            [50, 1, 0, 0, 0, 0, 0, 0, 0],
+            [51, 0, 0, 0, 0, 0, 0, 0, 0],
+        ],
+        dtype=float,
+    )
+    Odata, H1, H2, _ = _fcw_sites(1)
+    rows = np.vstack([np.c_[Odata, H1, H2], left[::-1]])
+    dat = str(tmp_path / "data.dat")
+    wc = WaterClustering(30, restart_data_file=dat)
+    wc.single_clustering(rows[:, :3], rows[:, 3:6], rows[:, 6:])
+    assert wc.water_type == ["FCW"]
+    npt.assert_array_equal(np.loadtxt(dat), left)
