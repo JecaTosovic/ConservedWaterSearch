@@ -839,8 +839,8 @@ def find_weakly_conserved_orientations(
                 continue
             # loop over clusters but not ii
             for jj in lbls[lbls != ii]:
-                # a used partner still counts, so a cluster whose only partner
-                # is already paired is credited too
+                # every valid partner credits both clusters, also one already
+                # paired; a pair is only reported when the partner is new
                 angsij = __angles_to_mean_direction(
                     orientations[labels == jj], orientations[labels == ii]
                 )

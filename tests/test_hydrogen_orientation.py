@@ -128,10 +128,12 @@ def test_orientation_normalization(
 
 
 def test_orientation_valid_input():
+    # a single water is valid input, but two orientations make no clusters
     orientations = np.asarray([[1, 0, 0], [0, 1, 0]])
-    ConservedWaterSearch.hydrogen_orientation.hydrogen_orientation_analysis(
+    res = ConservedWaterSearch.hydrogen_orientation.hydrogen_orientation_analysis(
         orientations
     )
+    assert res == []
 
 
 def test_analysis_keeps_numpy_print_options():

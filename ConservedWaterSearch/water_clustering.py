@@ -1126,7 +1126,7 @@ class WaterClustering:
         H2: np.ndarray | None,
         clusters: np.ndarray,
         whichH: list[str],
-    ) -> tuple[list[np.ndarray], list[int]]:
+    ) -> tuple[list[list], np.ndarray]:
         """Helper function for analysing oxygen and hydrogen clustering.
 
         Analyzes clusters for oxygen clustering. For oxygen clusters
@@ -1145,14 +1145,15 @@ class WaterClustering:
             whichH (list[str]): Defines which water types to search for.
 
         Returns:
-            tuple[list[np.ndarray], list[int]]:
-            returns two lists. First list contains valid conserved waters
-            found. Each entry in the list is a list which contains the
-            positions of oxygen, 2 hydrogen positions and water type
-            found, the second is an array of the indices of the
-            oxygens of the clusters those waters were found in, to be
-            deleted from the data. If ``restart_after_find`` is True,
-            both stop at the first cluster that gives waters.
+            tuple[list[list], np.ndarray]:
+            returns a list and an array. The list contains valid conserved
+            waters found. Each entry in the list is a list which contains
+            the positions of oxygen, 2 hydrogen positions and water type
+            found (only the oxygen position and "O_clust" for "onlyO"),
+            the array holds the integer indices of the oxygens of the
+            clusters those waters were found in, to be deleted from the
+            data. If ``restart_after_find`` is True, both stop at the first
+            cluster that gives waters.
         """
         cluster_ids = np.unique(clusters[clusters != -1])
         cluster_ids.sort()

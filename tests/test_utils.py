@@ -243,6 +243,8 @@ def test_visualise_pymol_active_site_names(cmd, structures, monkeypatch, from_pd
     assert cmd.count_atoms(f"{seen['aa']} and not resi 2") == 0
     assert cmd.get_type(seen["centre"]) == "object:molecule"
     assert cmd.count_atoms(seen["centre"]) == 1
+    if not from_pdb:
+        assert _bonds(cmd, "FCW1") == WATER_BONDS
 
 
 @pytest.mark.parametrize("from_pdb", [False, True])
@@ -258,6 +260,8 @@ def test_visualise_pymol_crystal_waters(cmd, structures, monkeypatch, from_pdb, 
     # aligned onto the protein, only the water next to the site is selected
     assert cmd.count_atoms("crystal_waters") == 1
     npt.assert_allclose(cmd.get_coords("crystal_waters"), [[1.0, 2.0, 0.5]], atol=1e-3)
+    if not from_pdb:
+        assert _bonds(cmd, "FCW1") == WATER_BONDS
 
 
 def test_visualise_pymol_from_pdb(cmd, structures, tmp_path):
@@ -291,6 +295,7 @@ def test_visualise_pymol_density_map(cmd, tmp_path, monkeypatch, dx_path):
     (tmp_path / dx_path).write_text(DX_MAP)
     visualise_pymol(*ONE_FCW, density_map=dx_path, lunch_pymol=False)
     assert cmd.get_type("water_density") == "object:volume"
+    assert _bonds(cmd, "FCW1") == WATER_BONDS
 
 
 def test_make_water_objects_wcw_hydrogens_once(cmd):

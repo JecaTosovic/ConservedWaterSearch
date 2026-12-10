@@ -255,11 +255,6 @@ def test_restart_cluster_and_create_class_from_file(
         npt.assert_allclose(getattr(restarted, attr), getattr(reference, attr))
 
 
-def sort_data_by_x(data):
-    data = np.asarray(data)
-    return data[data[:, 0].argsort()]
-
-
 def _load_cluster_dataset(dataset_name):
     data, _ = generate_dataset(DATASET_CONFIGS[dataset_name]["seed"])
     Opos = data[:, :3]
@@ -1327,8 +1322,12 @@ def test_hdbscan_emits_no_warnings():
     assert wc.water_type == ["FCW"]
 
 
-@pytest.mark.parametrize("plotreach", [False, True])
-def test_oxygen_debug_plot_shows_labels_used(agg_pyplot, monkeypatch, plotreach):
+def _plot_three_sites(monkeypatch, algorithm, plotreach, **kwargs):
+    """Single clustering of three sites with the oxygen debug plot drawn.
+
+    Returns (rows as clustered, fitted clustering, figure) for each plot. The
+    sites are in x order A, B, C, with C 3 A from A and B 20 A away along y.
+    """
     plotted = []
     plot = water_clustering._oxygen_clustering_plot
 
@@ -1337,15 +1336,20 @@ def test_oxygen_debug_plot_shows_labels_used(agg_pyplot, monkeypatch, plotreach)
         return plotted[-1][2]
 
     monkeypatch.setattr(water_clustering, "_oxygen_clustering_plot", spy)
-    # two sites 3 A apart and one far away: xi=0.5 joins the close ones, the
-    # xi=0.05 OPTICS is fit with does not
     rng = np.random.default_rng(0)
-    sites = [np.array([x, 0.0, 0.0]) for x in (0, 3, 20)]
+    sites = [np.array(site) for site in ([0.0, 0, 0], [1.5, 20, 0], [3.0, 0, 0])]
     Odata = np.vstack([rng.normal(scale=0.3, size=(30, 3)) + s for s in sites])
     wc = WaterClustering(30, debugO=1, plotreach=plotreach)
     wc.single_clustering(
-        Odata, None, None, "OPTICS", minsamp=30, xi=0.5, whichH=["onlyO"]
+        Odata, None, None, algorithm, minsamp=30, whichH=["onlyO"], **kwargs
     )
+    return plotted
+
+
+@pytest.mark.parametrize("plotreach", [False, True])
+def test_oxygen_debug_plot_shows_labels_used(agg_pyplot, monkeypatch, plotreach):
+    # xi=0.5 joins A and C, the xi=0.05 OPTICS is fit with does not
+    plotted = _plot_three_sites(monkeypatch, "OPTICS", plotreach, xi=0.5)
     # the rows as the run clustered them, sorted
     [(Odata, clust, fig)] = plotted
     labels = cluster_optics_xi(
@@ -1358,6 +1362,8 @@ def test_oxygen_debug_plot_shows_labels_used(agg_pyplot, monkeypatch, plotreach)
     values, counts = np.unique(labels, return_counts=True)
     assert counts.tolist() == [60, 30]
     assert len(np.unique(clust.labels_)) == 3
+    # OPTICS visits A, then C, then B: its order is not the order of the rows
+    assert not np.array_equal(labels[clust.ordering_], labels)
     # one scatter per label used, with its points
     scatter = fig.axes[0]
     assert scatter.get_legend_handles_labels()[1] == [
@@ -1375,6 +1381,21 @@ def test_oxygen_debug_plot_shows_labels_used(agg_pyplot, monkeypatch, plotreach)
             npt.assert_array_equal(line.get_ydata(), reachability[ordered == k])
     else:
         assert len(fig.axes) == 1
+
+
+def test_oxygen_debug_plot_with_hdbscan(agg_pyplot, monkeypatch):
+    [(Odata, clust, fig)] = _plot_three_sites(monkeypatch, "HDBSCAN", plotreach=True)
+    # HDBSCAN has no reachability plot: only the 3D plot of the labels used
+    [scatter] = fig.axes
+    assert scatter.name == "3d"
+    values, counts = np.unique(clust.labels_, return_counts=True)
+    assert scatter.get_legend_handles_labels()[1] == [
+        f"{k} ({n})" for k, n in zip(values, counts, strict=True)
+    ]
+    for points, k in zip(scatter.collections, values, strict=True):
+        npt.assert_array_equal(
+            np.asarray(points._offsets3d[0]), Odata[clust.labels_ == k, 0]
+        )
 
 
 def _min_samples_grid(nsnaps, **kwargs):
