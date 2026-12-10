@@ -77,8 +77,10 @@ def read_results(
     Returns:
         tuple[ list[str], list[np.ndarray], list[np.ndarray], list[np.ndarray] ]:
         returns list of strings which represents water types, and arrays
-        of locations of oxygen and two hydrogens. If only oxygens were
-        saved returned hydrogen coordinates are empty arrays
+        of locations of oxygen and two hydrogens. Hydrogens are placed
+        1 A from the oxygen along mean hydrogen orientations (see
+        ``WaterClustering.water_clusters``). If only oxygens were saved
+        returned hydrogen coordinates are empty lists
 
     Examples::
 
@@ -137,7 +139,7 @@ def get_orientations_from_positions(
     Returns:
         tuple[np.ndarray, np.ndarray, np.ndarray]:
         returns oxygen coordinates array and two hydrogen orientation
-        arrays.
+        arrays: the O-H bond vectors, not normalised.
     """
     Odata: np.ndarray = np.asarray(coordsO)
     coordsH = np.asarray(coordsH)
@@ -522,8 +524,9 @@ def visualise_pymol_from_pdb(
 ) -> None:
     """Make a `pymol <https://pymol.org/>`__ session from a pdb file.
 
-    Visualises a pdb made by :py:meth:`make_results_pdb_MDA` file with water
-    clustering results in pymol.
+    Visualises a pdb file with water clustering results in pymol, in which
+    water residues are named FCW, HCW and WCW, such as one saved by
+    :py:func:`visualise_pymol` with an ``output_file`` ending in ``.pdb``.
 
     Args:
         pdbfile (str): Name of the pdb file to read, should end in .pdb

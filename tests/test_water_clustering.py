@@ -5,12 +5,14 @@ import os
 import shutil
 import tempfile
 import warnings
+from collections import Counter
 
 import numpy as np
 import numpy.testing as npt
 import pytest
 from sklearn.cluster import HDBSCAN, cluster_optics_xi
 
+from ConservedWaterSearch import water_clustering
 from ConservedWaterSearch.hydrogen_orientation import hydrogen_orientation_analysis
 from ConservedWaterSearch.utils import (
     get_orientations_from_positions,
@@ -47,30 +49,45 @@ def test_save_results(water_clustering_setup):
                 npt.assert_allclose(i, j)
 
 
-def test_delete_data_not_restart():
-    with tempfile.NamedTemporaryFile(mode="w+", delete=True) as dat:
-        wc = WaterClustering(10, restart_data_file=dat)
-        Odata = np.asarray([[0.1, 0.1, 0.1], [1.5, 1.6, 1.7], [1.9, 5.8, 5.6]])
-        H1 = np.asarray([[0.8, 0.5, 0.8], [1.4, 0.6, 3.7], [3.9, 5.1, 5.9]])
-        H2 = np.asarray([[0.4, 0.7, 0.1], [1.7, 3.6, 2.7], [1.8, 3.8, 5.1]])
-        _, _, _ = wc._delete_data([1, 2], Odata, H1, H2)
-        assert os.path.isfile(dat.name)
+def test_delete_data_not_restart(
+    tmp_path, monkeypatch, water_clustering_setup_for_deletion
+):
+    _, _, Odata, H1, H2 = water_clustering_setup_for_deletion
+    monkeypatch.chdir(tmp_path)
+    wc = WaterClustering(10)
+    Onew, H1new, H2new = wc._delete_data([1, 2], Odata, H1, H2)
+    npt.assert_array_equal(Onew, Odata[:1])
+    npt.assert_array_equal(H1new, H1[:1])
+    npt.assert_array_equal(H2new, H2[:1])
+    # without a restart data file the remaining data is not written anywhere
+    wc._save_intermediate_data(Onew, H1new, H2new)
+    assert os.listdir(tmp_path) == []
 
 
 def test_delete_data_onlyO(water_clustering_setup_for_deletion):
     wc, dat_name, Odata, _, _ = water_clustering_setup_for_deletion
-    Onew, _, _ = wc._delete_data([0, 2], Odata=Odata)
-    npt.assert_allclose(Onew, np.asarray([Odata[1]]))
-    assert os.path.isfile(dat_name)
+    original = Odata.copy()
+    Onew, H1new, H2new = wc._delete_data([0, 2], Odata=Odata)
+    npt.assert_array_equal(Onew, Odata[1:2])
+    assert H1new is None
+    assert H2new is None
+    npt.assert_array_equal(Odata, original)
+    # deleting writes nothing; the checkpoint then saves the oxygens left
+    assert not os.path.exists(dat_name)
+    wc._save_intermediate_data(Onew, H1new, H2new)
+    npt.assert_array_equal(np.loadtxt(dat_name, ndmin=2), Odata[1:2])
 
 
 def test_delete_data_all_waters(water_clustering_setup_for_deletion):
     wc, dat_name, Odata, H1, H2 = water_clustering_setup_for_deletion
     Onew, H1new, H2new = wc._delete_data([1, 2], Odata, H1, H2)
-    npt.assert_allclose(Onew, np.asarray([Odata[0]]))
-    npt.assert_allclose(H1new, np.asarray([H1[0]]))
-    npt.assert_allclose(H2new, np.asarray([H2[0]]))
-    assert os.path.isfile(dat_name)
+    npt.assert_array_equal(Onew, Odata[:1])
+    npt.assert_array_equal(H1new, H1[:1])
+    npt.assert_array_equal(H2new, H2[:1])
+    assert not os.path.exists(dat_name)
+    wc._save_intermediate_data(Onew, H1new, H2new)
+    # one row: oxygen, then both hydrogen orientations
+    npt.assert_array_equal(np.loadtxt(dat_name, ndmin=2), np.c_[Odata, H1, H2][:1])
 
 
 def test_save_clustering_options():
@@ -81,6 +98,8 @@ def test_save_clustering_options():
         clustering_algorithm=ca,
         water_types_to_find=whichH,
         restart_after_found=True,
+        # not the default, so the line must really say False
+        normalize_orientations=False,
     )
     with tempfile.NamedTemporaryFile(mode="w+", delete=True) as f:
         wc._save_clustering_options(fname=f.name)
@@ -93,7 +112,7 @@ def test_save_clustering_options():
             assert np.allclose([float(x) for x in lines[4].split()], wc.min_samples)
             assert np.allclose([float(x) for x in lines[5].split()], wc.xis)
             assert float(lines[6]) == wc.numbpct_oxygen
-            assert bool(lines[7].strip()) == wc.normalize_orientations
+            assert lines[7].strip() == str(wc.normalize_orientations) == "False"
             assert float(lines[8]) == wc.numbpct_hyd_orient_analysis
             assert float(lines[9]) == wc.kmeans_ang_cutoff
             assert float(lines[10]) == wc.kmeans_inertia_cutoff
@@ -137,71 +156,103 @@ def test_read_and_set_water_clust_options_file_not_found():
             wc.read_and_set_water_clust_options(missing)
 
 
-def test_restart_cluster_onlyO():
-    with (
-        tempfile.NamedTemporaryFile(mode="w+", delete=True) as partial_data_file,
-        tempfile.NamedTemporaryFile(mode="w+", delete=True) as partial_results_file,
-    ):
-        # create partial data file
-        Odata = np.asarray([[0.1, 0.1, 0.1], [1.5, 1.6, 1.7], [1.9, 5.8, 5.6]])
-        np.savetxt(partial_data_file.name, Odata)
-        # create partial results file
-        wc = WaterClustering(10, water_types_to_find=["onlyO"])
-        wc._waterO.append(np.asarray([0.0, 0.0, 0.0]))
-        wc._waterO.append(np.asarray([0.0, 2.0, 0.0]))
-        wc._water_type.append("O_clust")
-        wc._water_type.append("O_clust")
-        wc.save_results(partial_results_file.name)
-        # restart clustering
-        wc.restart_cluster(partial_results_file.name, partial_data_file.name)
-        # check results
-        assert wc.water_type == ["O_clust", "O_clust"]
-        npt.assert_allclose(wc.waterO, np.asarray([[0.0, 0.0, 0.0], [0.0, 2.0, 0.0]]))
+def test_restart_cluster_onlyO(tmp_path):
+    out, dat = _checkpointed_files(tmp_path)
+    # two sites left to cluster, 30 snapshots each, rows by snapshot
+    sites = np.array([[10.0, 0.0, 0.0], [0.0, 10.0, 0.0]])
+    rng = np.random.default_rng(0)
+    Odata = (sites + rng.normal(scale=0.3, size=(30, 2, 3))).reshape(-1, 3)
+    np.savetxt(dat, Odata)
+    # two waters found before the restart
+    wc = WaterClustering(30, water_types_to_find=["onlyO"])
+    wc._waterO = [np.zeros(3), np.array([0.0, 0.0, 10.0])]
+    wc._water_type = ["O_clust", "O_clust"]
+    wc.save_results(out)
+    wc.restart_cluster(out, dat)
+    assert wc.water_type == ["O_clust"] * 4
+    assert wc.waterH1 == wc.waterH2 == []
+    npt.assert_array_equal(wc.waterO[:2], [np.zeros(3), [0.0, 0.0, 10.0]])
+    # each site found with all of its oxygens
+    npt.assert_allclose(
+        sorted(wc.waterO[2:], key=lambda o: o[1]),
+        [Odata[0::2].mean(axis=0), Odata[1::2].mean(axis=0)],
+    )
 
 
-def test_restart_cluster_water_types():
-    with tempfile.NamedTemporaryFile(mode="w+", delete=True) as res:
-        with tempfile.NamedTemporaryFile(mode="w+", delete=True) as dat:
-            ca = "OPTICS"
-            whichH = ["FCW", "HCW", "WCW"]
-            wc = WaterClustering(
-                10, clustering_algorithm=ca, water_types_to_find=whichH
-            )
-            wc._waterO.append(np.asarray([0.0, 0.0, 0.0]))
-            wc._waterO.append(np.asarray([0.0, 2.0, 0.0]))
-            wc._waterH1.append(np.asarray([1.0, 0.0, 0.0]))
-            wc._waterH1.append(np.asarray([0.0, 0.8, 0.5]))
-            wc._waterH2.append(np.asarray([2.5, 2.0, 2.8]))
-            wc._waterH2.append(np.asarray([0.0, 3.0, 0.0]))
-            wc._water_type.append("FCW")
-            wc._water_type.append("HCW")
-            wc.save_results(res.name)
-            Odata = np.asarray(
-                [
-                    [0.1, 0.1, 0.1, 1, 1, 0, -1, 1, 0],
-                    [1.5, 1.6, 1.7, 2.5, 2.5, 0, 0, 2.5, 2.5],
-                    [1.9, 5.8, 5.6, 1, 5, 5, 1, 5, 6.5],
-                ]
-            )
-            np.savetxt(dat.name, np.c_[Odata])
-            newWC = WaterClustering(10)
-            newWC.restart_cluster(res.name, dat.name)
+def test_restart_cluster_water_types(tmp_path):
+    res, dat = _checkpointed_files(tmp_path)
+    wc = WaterClustering(
+        10,
+        clustering_algorithm="OPTICS",
+        water_types_to_find=["FCW", "HCW", "WCW"],
+        min_samples=[8, 5],
+        xis=[0.2],
+        numbpct_oxygen=0.7,
+    )
+    wc._waterO = [np.asarray([0.0, 0.0, 0.0]), np.asarray([0.0, 2.0, 0.0])]
+    wc._waterH1 = [np.asarray([1.0, 0.0, 0.0]), np.asarray([0.0, 0.8, 0.5])]
+    wc._waterH2 = [np.asarray([2.5, 2.0, 2.8]), np.asarray([0.0, 3.0, 0.0])]
+    wc._water_type = ["FCW", "HCW"]
+    wc.save_results(res)
+    # fewer rows than nsnaps: nothing is left to cluster
+    data = np.asarray(
+        [
+            [0.1, 0.1, 0.1, 1, 1, 0, -1, 1, 0],
+            [1.5, 1.6, 1.7, 2.5, 2.5, 0, 0, 2.5, 2.5],
+            [1.9, 5.8, 5.6, 1, 5, 5, 1, 5, 6.5],
+        ]
+    )
+    np.savetxt(dat, data)
+    newWC = WaterClustering(
+        5, clustering_algorithm="HDBSCAN", water_types_to_find="WCW"
+    )
+    newWC.restart_cluster(res, dat)
+    # the options are read back from the results file
+    assert newWC.nsnaps == 10
+    assert newWC.clustering_algorithm == "OPTICS"
+    assert newWC.water_types_to_find == ("FCW", "HCW", "WCW")
+    assert newWC.min_samples == [8, 5]
+    assert newWC.xis == (0.2,)
+    assert newWC.numbpct_oxygen == 0.7
+    # so are the waters, and none is added
+    assert newWC.water_type == ["FCW", "HCW"]
+    for attr in ("waterO", "waterH1", "waterH2"):
+        npt.assert_allclose(getattr(newWC, attr), getattr(wc, attr))
 
 
-def test_restart_cluster_and_create_class_from_file(water_clustering_data):
-    Opos, Hpos, _ = water_clustering_data
+def test_restart_cluster_and_create_class_from_file(
+    tmp_path, monkeypatch, water_clustering_data
+):
+    Opos, Hpos, centers = water_clustering_data
     Odata, H1, H2 = get_orientations_from_positions(Opos, Hpos)
-    with (
-        tempfile.NamedTemporaryFile(mode="w+", delete=True) as partial_data,
-        tempfile.NamedTemporaryFile(mode="w+", delete=True) as partial_results,
-    ):
-        np.savetxt(partial_data.name, np.c_[Odata, H1, H2])
-        wc = WaterClustering(12)
-        wc.single_clustering(Odata, H1, H2, clustering_algorithm="OPTICS")
-        wc.save_results(partial_results.name)
-        WaterClustering.create_from_files_and_restart(
-            partial_results.name, partial_data.name
-        )
+    reference = WaterClustering(12)
+    reference.multi_stage_reclustering(Odata, H1, H2, clustering_algorithm="OPTICS")
+    assert reference.water_type == ["FCW", "FCW"]
+    npt.assert_allclose(sorted(reference.waterO, key=lambda o: o[0]), centers, atol=0.1)
+    out, dat = _checkpointed_files(tmp_path)
+    wc = WaterClustering(12, output_file=out, restart_data_file=dat)
+    _run_until_first_checkpoint(
+        monkeypatch,
+        wc.multi_stage_reclustering,
+        Odata,
+        H1,
+        H2,
+        clustering_algorithm="OPTICS",
+    )
+    saved_types, saved_O, _, _ = read_results(out)
+    assert saved_types == ["FCW"]
+    restarted = WaterClustering.create_from_files_and_restart(out, dat)
+    # the options of the interrupted run are read back
+    assert restarted.nsnaps == 12
+    assert restarted.clustering_algorithm == "OPTICS"
+    assert restarted.restart_after_find
+    assert restarted.min_samples == reference.min_samples
+    assert restarted.xis == tuple(reference.xis)
+    # the water read back is kept and the restart finds the other one
+    npt.assert_array_equal(restarted.waterO[0], saved_O[0])
+    assert restarted.water_type == reference.water_type
+    for attr in ("waterO", "waterH1", "waterH2"):
+        npt.assert_allclose(getattr(restarted, attr), getattr(reference, attr))
 
 
 def sort_data_by_x(data):
@@ -482,6 +533,39 @@ def test_restart_keeps_all_waters_in_output_file(tmp_path, monkeypatch):
     npt.assert_allclose(waterO, reference.waterO)
     npt.assert_allclose(waterH1, reference.waterH1)
     npt.assert_allclose(waterH2, reference.waterH2)
+
+
+def test_checkpoint_after_each_water(tmp_path, monkeypatch):
+    Odata, H1, H2 = _load_cluster_dataset("set2")
+    out, dat = _checkpointed_files(tmp_path)
+    checkpoints = []
+
+    def checkpoint(self, *data):
+        _save_intermediate_data(self, *data)
+        # what a run interrupted right now would leave behind
+        checkpoints.append((read_results(out), np.loadtxt(dat, ndmin=2)))
+
+    monkeypatch.setattr(WaterClustering, "_save_intermediate_data", checkpoint)
+    wc = WaterClustering(30, output_file=out, restart_data_file=dat)
+    wc.multi_stage_reclustering(Odata, H1, H2, clustering_algorithm="HDBSCAN")
+    assert len(checkpoints) >= 6
+    left = Counter(map(tuple, np.c_[Odata, H1, H2]))
+    n_saved = 0
+    for (types, waterO, waterH1, waterH2), data in checkpoints:
+        # the results file holds every water found so far, one site more each time
+        assert len(types) > n_saved
+        n_saved = len(types)
+        assert types == wc.water_type[:n_saved]
+        npt.assert_allclose(waterO, wc.waterO[:n_saved])
+        npt.assert_allclose(waterH1, wc.waterH1[:n_saved])
+        npt.assert_allclose(waterH2, wc.waterH2[:n_saved])
+        # the data file holds the rows left, without those of the site just found
+        now_left = Counter(map(tuple, data))
+        assert now_left < left
+        removed = np.array(list((left - now_left).elements()))
+        npt.assert_allclose(removed[:, :3].mean(axis=0), waterO[-1], atol=1e-12)
+        left = now_left
+    assert n_saved == len(wc.water_type)
 
 
 def test_onlyO_with_hydrogens_and_restart_data_file(tmp_path):
@@ -1267,6 +1351,55 @@ def test_hdbscan_emits_no_warnings():
     assert wc.water_type == ["FCW"]
 
 
+@pytest.mark.parametrize("plotreach", [False, True])
+def test_oxygen_debug_plot_shows_labels_used(agg_pyplot, monkeypatch, plotreach):
+    plotted = []
+    plot = water_clustering._oxygen_clustering_plot
+
+    def spy(Odata, clust, *args):
+        plotted.append((clust, plot(Odata, clust, *args)))
+        return plotted[-1][1]
+
+    monkeypatch.setattr(water_clustering, "_oxygen_clustering_plot", spy)
+    # two sites 2 A apart and one far away: xi=0.5 joins the close ones, the
+    # xi=0.05 OPTICS is fit with does not
+    rng = np.random.default_rng(0)
+    sites = [np.array([x, 0.0, 0.0]) for x in (0, 2, 20)]
+    Odata = np.vstack([rng.normal(scale=0.3, size=(30, 3)) + s for s in sites])
+    wc = WaterClustering(30, debugO=1, plotreach=plotreach)
+    wc.single_clustering(
+        Odata, None, None, "OPTICS", minsamp=30, xi=0.5, whichH=["onlyO"]
+    )
+    [(clust, fig)] = plotted
+    labels = cluster_optics_xi(
+        reachability=clust.reachability_,
+        predecessor=clust.predecessor_,
+        ordering=clust.ordering_,
+        min_samples=30,
+        xi=0.5,
+    )[0]
+    values, counts = np.unique(labels, return_counts=True)
+    assert counts.tolist() == [60, 30]
+    assert len(np.unique(clust.labels_)) == 3
+    # one scatter per label used, with its points
+    scatter = fig.axes[0]
+    assert scatter.get_legend_handles_labels()[1] == [
+        f"{k} ({n})" for k, n in zip(values, counts, strict=True)
+    ]
+    for points, k in zip(scatter.collections, values, strict=True):
+        npt.assert_array_equal(np.asarray(points._offsets3d[0]), Odata[labels == k, 0])
+    if plotreach:
+        # reachability in OPTICS order, the part of each label drawn over it
+        reachability = clust.reachability_[clust.ordering_]
+        lines = fig.axes[1].lines
+        npt.assert_array_equal(lines[0].get_ydata(), reachability)
+        ordered = labels[clust.ordering_]
+        for line, k in zip(lines[1:], values, strict=True):
+            npt.assert_array_equal(line.get_ydata(), reachability[ordered == k])
+    else:
+        assert len(fig.axes) == 1
+
+
 def _min_samples_grid(nsnaps, **kwargs):
     # fewer rows than nsnaps: the grid is set up, but nothing is clustered
     data = np.zeros((1, 3))
@@ -1306,6 +1439,13 @@ def test_explicit_every_minsamp_grid_unchanged():
             assert grid == full
     # an explicit step still counts up from the lower bound
     assert _min_samples_grid(100, every_minsamp=7) == list(range(95, 24, -7))
+
+
+def test_default_min_samples_grid_rounding():
+    assert _min_samples_grid(100) == [
+        *[100, 97, 95, 92, 90, 87, 84, 82, 79, 77, 74, 72, 69, 66, 64],
+        *[61, 59, 56, 53, 51, 48, 46, 43, 41, 38, 35, 33, 30, 28, 25],
+    ]
 
 
 def _option_case(attribute, single):
@@ -1515,10 +1655,16 @@ def test_run_methods_ignore_later_changes_to_given_lists():
     wc.min_samples.append(4)
     for method in _RUN_METHODS:
         getattr(wc, method)(data, data, data, clustering_algorithm="OPTICS")
-        assert _run_settings(wc)[2:5] == (["FCW"], [0.2, 0.03], [20, 10])
+        # lists given stay lists, and changing them changes nothing later
+        settings = (wc.water_types_to_find, wc.xis, wc.min_samples)
+        assert settings == (["FCW"], [0.2, 0.03], [20, 10])
+        for setting, value in zip(settings, ("WCW", 0.4, 4), strict=True):
+            setting.append(value)
 
 
-@pytest.mark.parametrize("rejected", ["no_cuml", "cuml_limit", "columns", "hydrogens"])
+@pytest.mark.parametrize(
+    "rejected", ["no_cuml", "cuml_limit", "columns", "hydrogens", "result_line"]
+)
 def test_rejected_restart_leaves_instance_unchanged(tmp_path, monkeypatch, rejected):
     out, dat = _checkpointed_files(tmp_path)
     saved = WaterClustering(
@@ -1530,6 +1676,10 @@ def test_rejected_restart_leaves_instance_unchanged(tmp_path, monkeypatch, rejec
     saved._water_type, saved._waterO = ["FCW"], [np.zeros(3)]
     saved._waterH1, saved._waterH2 = [np.ones(3)], [-np.ones(3)]
     saved.save_results(out)
+    if rejected == "result_line":
+        # valid options, then a corrupt result
+        with open(out, "a") as f:
+            f.write("FCW 1.0 x 3.0\n")
     np.savetxt(dat, np.ones((10, {"columns": 4, "hydrogens": 3}.get(rejected, 9))))
     monkeypatch.setattr(
         "ConservedWaterSearch.water_clustering.CUML_HDBSCAN",
@@ -1545,6 +1695,7 @@ def test_rejected_restart_leaves_instance_unchanged(tmp_path, monkeypatch, rejec
         "cuml_limit": (ValueError, "min_samples up to 1024"),
         "columns": (ValueError, r"H1 must have shape \(N, 3\)"),
         "hydrogens": (ValueError, "H1 and H2 have to be provided"),
+        "result_line": (ValueError, "could not convert string to float: 'x'"),
     }[rejected]
     with pytest.raises(error, match=match):
         wc.restart_cluster(out, dat)

@@ -80,12 +80,14 @@ def hydrogen_orientation_analysis(
             choose for OPTICS clustering as percentage of
             number of water molecules considered for HCW and WCW.
             Defaults to 0.15.
-        nonFCW_angdiff_cutoff (float, optional): Maximum standard
-            deviation of angle allowed for HCW and WCW to be considered
-            correct water angle. Defaults to 15.
+        nonFCW_angdiff_cutoff (float, optional): Maximum difference (in
+            deg) between 104.5 and the mean angle of orientations to the
+            mean direction of a hydrogen orientation cluster allowed for
+            HCW and WCW. Defaults to 15.
         HCW_angstd_cutoff (float, optional): Maximum standard deviation
-            cutoff for WCW angles to be considered correct water angles.
-            Defaults to 17.
+            (in deg) of the angles of all other orientations to the mean
+            direction of the main hydrogen orientation cluster allowed
+            for HCW. Defaults to 17.
         WCW_angstd_cutoff (float, optional): Maximum standard deviation
             cutoff for WCW angles to be considered correct water angles.
             Defaults to 20.
@@ -434,13 +436,15 @@ def find_half_conserved_orientations(
         min_samp_data_size_pct (float, optional): Minimum samples to
             choose for OPTICS clustering as percentage of
             number of water molecules considered for HCW and WCW.
-            Defaults to 0.15.
-        angdiff_cutoff (float, optional): Maximum standard
-            deviation of angle allowed for HCW to be considered
-            correct water angle. Defaults to 15.
-        angstd_cutoff (float, optional): Maximum standard deviation
-            cutoff for WCW angles to be considered correct water angles.
-            Defaults to 17.
+            Defaults to 0.35.
+        angdiff_cutoff (float, optional): Maximum difference (in deg)
+            between 104.5 and the mean angle of all other orientations to
+            the mean direction of the main hydrogen orientation cluster
+            allowed for HCW. Defaults to 15.
+        angstd_cutoff (float, optional): Maximum standard deviation (in
+            deg) of the angles of all other orientations to the mean
+            direction of the main hydrogen orientation cluster allowed
+            for HCW. Defaults to 17.
         xi (float, optional): Xi value for OPTICS clustering for HCW. Don't
             touch this unless you know what you are doing.
             Defaults to 0.01.
@@ -473,8 +477,8 @@ def find_half_conserved_orientations(
     # lebels without -1
     labels = cc.labels_[cc.labels_ != -1]
     (values, counts) = np.unique(labels, return_counts=True)
-    ind = np.argmax(counts[counts != -1])
-    bestcand = values[ind]
+    # all noise: no candidate, so nothing is found below
+    bestcand = values[np.argmax(counts)] if len(counts) else None
     labels = cc.labels_
     # if there is more then 1 cluster
     if len(np.unique(labels)) > 1:
@@ -580,8 +584,15 @@ def find_weakly_conserved_orientations(
             orientations in space
         pct_size_buffer (float, optional): Minimum allowed size of the
             hydrogen orientation cluster. Defaults to 0.85.
-        lower_bound_pct_buffer (float, optional): Minimum allowed size of the
-            hydrogen orientation cluster. Defaults to 0.35.
+        lower_bound_pct_buffer (float, optional): Each hydrogen
+            orientation cluster of a WCW pair must hold more orientations
+            than this fraction of the number of waters in the oxygen
+            cluster; lower than ``pct_size_buffer`` as the orientations of
+            a WCW are split over several pairs. A fixed internal value:
+            ``hydrogen_orientation_analysis`` and ``WaterClustering``
+            always use the default, as the results file does not save it,
+            so a run with another value could not be restarted or
+            reproduced from its file. Defaults to 0.35.
         min_samp_data_size_pct (float, optional): Minimum samples to
             choose for OPTICS clustering as percentage of
             number of water molecules considered for HCW and WCW.
@@ -589,9 +600,10 @@ def find_weakly_conserved_orientations(
         pct_explained (float, optional): percentage of explained
             hydrogen orientations for water to be considered WCW.
             Defaults to 0.7.
-        angdiff_cutoff (float, optional): Maximum standard
-            deviation of angle allowed for WCW to be considered
-            correct water angle. Defaults to 15.
+        angdiff_cutoff (float, optional): Maximum difference (in deg)
+            between 104.5 and the mean angle of the orientations of one
+            hydrogen orientation cluster to the mean direction of the
+            other allowed for WCW. Defaults to 15.
         angstd_cutoff (float, optional): Maximum standard deviation
             cutoff for WCW angles to be considered correct water angles.
             Defaults to 20.
@@ -902,10 +914,8 @@ def __hydrogen_orient_plots(
     For debuging purposes. Not ment for direct usage.
     """
     if debugH == 2 or (debugH == 1 and conserved):
-        if plotreach:
-            fig = __plot3Dorients(111, labels, orientations, ss)
-        else:
-            fig = __plot3Dorients(121, labels, orientations, ss)
+        # left half when the reachability plot takes the right half
+        fig = __plot3Dorients(121 if plotreach else 111, labels, orientations, ss)
         if plotreach:
             __plotreachability(122, orientations, cc, fig=fig, tit=rtit)
 

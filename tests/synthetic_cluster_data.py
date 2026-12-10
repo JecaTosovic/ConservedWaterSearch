@@ -235,47 +235,9 @@ DATASET_CONFIGS = {
 }
 
 
-def dataset_path(name: str) -> str:
-    return f"tests/data/synthetic_cluster_{name}.dat"
-
-
 def expected_for(name: str) -> dict:
     config = DATASET_CONFIGS[name]
     _, expected = generate_dataset(
         config["seed"], config["layout"], config["hcw_modes"]
     )
     return expected
-
-
-def write_pdb(path: str, data: np.ndarray) -> None:
-    lines = []
-    atom_idx = 1
-    res_idx = 1
-    for row_idx, row in enumerate(data):
-        if row_idx % N_WATERS == 0 and row_idx > 0:
-            lines.append("TER\n")
-        coords = row.reshape(3, 3)
-        for atom_name, element, xyz in zip(
-            ("O", "H1", "H2"),
-            ("O", "H", "H"),
-            coords,
-            strict=True,
-        ):
-            lines.append(
-                f"ATOM  {atom_idx:5d} {atom_name:<4s} HOH A{res_idx:4d}    "
-                f"{xyz[0]:8.3f}{xyz[1]:8.3f}{xyz[2]:8.3f}  1.00  0.00           "
-                f"{element:>2s}\n"
-            )
-            atom_idx += 1
-        res_idx += 1
-    lines.append("END\n")
-    with open(path, "w") as handle:
-        handle.writelines(lines)
-
-
-def write_pdb_for_configs() -> None:
-    for name, config in DATASET_CONFIGS.items():
-        data, _ = generate_dataset(
-            config["seed"], config["layout"], config["hcw_modes"]
-        )
-        write_pdb(f"tests/data/synthetic_cluster_{name}.pdb", data)

@@ -250,6 +250,37 @@ def test_isotropic_orientations_rarely_conserved():
     assert n_classified <= 15
 
 
+def test_all_noise_orientations_find_nothing(monkeypatch, agg_pyplot):
+    ho = ConservedWaterSearch.hydrogen_orientation
+
+    class AllNoise(ho.OPTICS):
+        def fit(self, X, y=None):
+            super().fit(X)
+            self.labels_ = np.full(len(X), -1)
+            return self
+
+    monkeypatch.setattr(ho, "OPTICS", AllNoise)
+    orientations = np.loadtxt("tests/data/dispersed_sample_HCW.dat")
+    assert ho.find_half_conserved_orientations(orientations) == []
+    # debug output and plots take the same path
+    assert ho.find_half_conserved_orientations(orientations, verbose=2, debugH=2) == []
+    assert ho.hydrogen_orientation_analysis(orientations) == []
+
+
+@pytest.mark.parametrize("plotreach", [False, True])
+def test_orientation_debug_plot_layout(agg_pyplot, plotreach):
+    ho = ConservedWaterSearch.hydrogen_orientation
+    orientations = np.loadtxt("tests/data/conserved_sample_FCW.dat")
+    cc = ho.OPTICS(min_samples=5).fit(orientations)
+    plot = getattr(ho, "__hydrogen_orient_plots")
+    plot(cc.labels_, orientations, cc, "", "", True, 1, plotreach)
+    axes = agg_pyplot.gcf().axes
+    # the 3D plot takes the left half next to the reachability plot, else all
+    expected = [(1, 2, 0, 0), (1, 2, 1, 1)] if plotreach else [(1, 1, 0, 0)]
+    assert [ax.get_subplotspec().get_geometry() for ax in axes] == expected
+    assert axes[0].name == "3d"
+
+
 def test_water_types_do_not_depend_on_order_of_which(water_data):
     # guard only: the analysis has always checked FCW, HCW, WCW in this order
     orientations, _ = water_data

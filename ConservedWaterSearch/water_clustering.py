@@ -2,25 +2,17 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-try:
+if TYPE_CHECKING:
     from matplotlib.axes import Axes
     from matplotlib.figure import Figure
-except ImportError:
-    Axes = Figure = None
-
-try:
     from nglview import NGLWidget
-except ImportError:
-    NGLWidget = None
 
 try:
     from cuml.cluster import HDBSCAN as CUML_HDBSCAN
 except ImportError:
     CUML_HDBSCAN = None
 
-if TYPE_CHECKING:
-    pass
-
+import copy
 import hashlib
 import itertools
 import numbers
@@ -81,10 +73,18 @@ class WaterClustering:
     waters might not be identified at all. For more details see
     :cite:`conservedwatersearch2022`.
 
-    Options changed on the instance after construction are used by
+    The waters found are in :py:attr:`water_clusters`: each oxygen at the mean
+    position of its oxygen cluster, and each hydrogen 1 A from it (with the
+    default ``normalize_orientations``) along a mean hydrogen orientation, not
+    at a mean hydrogen position.
+
+    ``clustering_algorithm``, ``water_types_to_find``, ``xis`` and
+    ``min_samples`` changed on the instance after construction are used by
     :py:meth:`run`, but not by the run methods, which fall back to the
-    options given to the constructor or read from a file, or to their
-    defaults.
+    values given to the constructor or read from a file, or to their
+    defaults (and each run method sets ``restart_after_find`` itself). Other
+    options changed on the instance, such as ``nsnaps``, ``numbpct_oxygen``
+    and the cutoffs, are used by every run.
 
     """
 
@@ -135,7 +135,7 @@ class WaterClustering:
                 given another. Defaults to "HDBSCAN".
             water_types_to_find (tuple[str], optional): Defines which
                 water types to search for. Any combination of "FCW",
-                "HWC" and "WCW" is allowed, or "onlyO" for oxygen
+                "HCW" and "WCW" is allowed, or "onlyO" for oxygen
                 clustering only. Used by the run methods unless they are
                 given another ``whichH``. Defaults to ("FCW", "HCW", "WCW").
             restart_after_found (bool, optional): If ``True`` restarts
@@ -163,9 +163,11 @@ class WaterClustering:
                 its own ``xis`` or ``xi``. Defaults to None.
             numbpct_oxygen (float, optional): Percentage of
                 ``nsnaps`` required for oxygen cluster to be considered
-                valid and water conserved. The check is enforced on
-                the lower limit ``nsnaps * numbpct_oxygen`` as well as
-                the upper limit ``nsnaps * (2-numbpct_oxygen)``.
+                valid and water conserved. An oxygen cluster is accepted
+                only if its size is strictly between
+                ``nsnaps * numbpct_oxygen`` and
+                ``nsnaps * (2-numbpct_oxygen)``, both ends excluded, so
+                the value must be below 1 for any cluster to pass.
                 Defaults to 0.8.
             normalize_orientations (bool, optional): If orientations
                 should be normalised to unit length or not. Defaults to True.
@@ -188,12 +190,14 @@ class WaterClustering:
                 choose for OPTICS or HDBSCAN clustering as percentage of
                 number of water molecules considered for HCW and WCW.
                 Defaults to 0.15.
-            nonFCW_angdiff_cutoff (float, optional): Maximum standard
-                deviation of angle allowed for HCW and WCW to be considered
-                correct water angle. Defaults to 15.
+            nonFCW_angdiff_cutoff (float, optional): Maximum difference (in
+                deg) between 104.5 and the mean angle of orientations to the
+                mean direction of a hydrogen orientation cluster allowed for
+                HCW and WCW. Defaults to 15.
             HCW_angstd_cutoff (float, optional): Maximum standard deviation
-                cutoff for WCW angles to be considered correct water angles.
-                Defaults to 17.
+                (in deg) of the angles of all other orientations to the mean
+                direction of the main hydrogen orientation cluster allowed
+                for HCW. Defaults to 17.
             WCW_angstd_cutoff (float, optional): Maximum standard deviation
                 cutoff for WCW angles to be considered correct water angles.
                 Defaults to 20.
@@ -264,9 +268,10 @@ class WaterClustering:
             _DEFAULT_XIS if xis is None else xis,
         )
         self._given["clustering_algorithm"] = clustering_algorithm
-        self._given["water_types_to_find"] = tuple(self.water_types_to_find)
+        # copies of the same type: a list given stays a list on the attributes
+        self._given["water_types_to_find"] = copy.copy(self.water_types_to_find)
         if xis is not None:
-            self._given["xis"] = tuple(self.xis)
+            self._given["xis"] = copy.copy(self.xis)
         self.normalize_orientations: bool = normalize_orientations
         self.numbpct_oxygen = numbpct_oxygen
         self.numbpct_hyd_orient_analysis = numbpct_hyd_orient_analysis
@@ -328,13 +333,14 @@ class WaterClustering:
         self._scan_clustering_params(*data)
 
     def _run_options(self, clustering_algorithm, whichH, xis):
-        # None falls back to what was given to the constructor or read from a file
+        # None falls back to what was given to the constructor or read from a file,
+        # copied so changing the attributes set from it changes nothing later
         if clustering_algorithm is None:
             clustering_algorithm = self._given["clustering_algorithm"]
         if whichH is None:
-            whichH = self._given["water_types_to_find"]
+            whichH = copy.copy(self._given["water_types_to_find"])
         if xis is None:
-            xis = self._given.get("xis", _DEFAULT_XIS)
+            xis = copy.copy(self._given.get("xis", _DEFAULT_XIS))
         whichH, xis = self._check_cls_alg_and_whichH(clustering_algorithm, whichH, xis)
         return {
             "clustering_algorithm": clustering_algorithm,
@@ -381,31 +387,32 @@ class WaterClustering:
                 cuML). OPTICS provides slightly better results, but is
                 also slightly slower. If ``None`` the given
                 ``clustering_algorithm`` is used. Defaults to None.
-            lower_minsamp_pct (float | None, optional): Lowest minsamp value
-                used for clustering. The range is from ``nsnaps``
-                to ``lower_minsamp_pct`` times ``nsnaps``; values below 2
-                are skipped. If ``None`` 0.25 is used. If both
-                ``lower_minsamp_pct`` and ``every_minsamp`` are ``None``
-                and ``min_samples`` were given, those are used instead.
-                Defaults to None.
+            lower_minsamp_pct (float | None, optional): Fraction of
+                ``nsnaps``, between 0 and 1, that sets the low end of the
+                minsamp range, ``int(nsnaps * lower_minsamp_pct)``; the
+                range runs from there up to ``nsnaps`` and minsamp values
+                below 2 are never used (see ``every_minsamp``). If
+                ``None`` 0.25 is used. If both ``lower_minsamp_pct`` and
+                ``every_minsamp`` are ``None`` and ``min_samples`` were
+                given, those are used instead. Defaults to None.
             every_minsamp (int | None, optional): Step for sampling of
-                minsamp in range from ``nsnaps`` to ``lower_minsamp_pct``
-                times ``nsnaps``. If 1 uses all integer values in range.
-                An explicit step counts up from the lower bound, so
+                minsamp. An explicit step counts up from
+                ``int(nsnaps * lower_minsamp_pct)`` to ``nsnaps``,
+                skipping values below 2; 1 uses every integer, and
                 ``nsnaps`` itself is only included when the step divides
-                ``nsnaps`` minus the lower bound. If ``None`` at most 30 values
-                evenly spread between ``nsnaps`` and the lower bound (at
-                least 2) are used, both included and rounded to
-                integers, so gaps between neighbours differ by at most
-                1; that is every integer in the range when it holds 30
-                or fewer. Defaults to None.
+                ``nsnaps - int(nsnaps * lower_minsamp_pct)``. If ``None``
+                at most 30 values evenly spread from ``nsnaps`` down to
+                ``max(int(nsnaps * lower_minsamp_pct), 2)`` are used,
+                both included and rounded to integers, so gaps between
+                neighbours differ by at most 1; that is every integer in
+                the range when it holds 30 or fewer. Defaults to None.
             xis (list[float] | None, optional): List of xis for OPTICS
                 clustering. This is ignored for HDBSCAN. If ``None`` the
                 given ``xis`` are used, or
                 [0.1, 0.05, 0.01, 0.005, 0.001, 0.0005, 0.0001, 0.00001]
                 if none were given. Defaults to None.
             whichH (list[str] | None, optional): Defines which water types
-                to search for. Any combination of "FCW", "HWC" and "WCW"
+                to search for. Any combination of "FCW", "HCW" and "WCW"
                 is allowed, or "onlyO" for oxygen clustering only. If
                 ``None`` the given ``water_types_to_find`` are used.
                 Defaults to None.
@@ -458,31 +465,32 @@ class WaterClustering:
                 cuML). OPTICS provides slightly better results, but is
                 also slightly slower. If ``None`` the given
                 ``clustering_algorithm`` is used. Defaults to None.
-            lower_minsamp_pct (float | None, optional): Lowest minsamp value
-                used for clustering. The range is from ``nsnaps``
-                to ``lower_minsamp_pct`` times ``nsnaps``; values below 2
-                are skipped. If ``None`` 0.25 is used. If both
-                ``lower_minsamp_pct`` and ``every_minsamp`` are ``None``
-                and ``min_samples`` were given, those are used instead.
-                Defaults to None.
+            lower_minsamp_pct (float | None, optional): Fraction of
+                ``nsnaps``, between 0 and 1, that sets the low end of the
+                minsamp range, ``int(nsnaps * lower_minsamp_pct)``; the
+                range runs from there up to ``nsnaps`` and minsamp values
+                below 2 are never used (see ``every_minsamp``). If
+                ``None`` 0.25 is used. If both ``lower_minsamp_pct`` and
+                ``every_minsamp`` are ``None`` and ``min_samples`` were
+                given, those are used instead. Defaults to None.
             every_minsamp (int | None, optional): Step for sampling of
-                minsamp in range from ``nsnaps`` to ``lower_minsamp_pct``
-                times ``nsnaps``. If 1 uses all integer values in range.
-                An explicit step counts up from the lower bound, so
+                minsamp. An explicit step counts up from
+                ``int(nsnaps * lower_minsamp_pct)`` to ``nsnaps``,
+                skipping values below 2; 1 uses every integer, and
                 ``nsnaps`` itself is only included when the step divides
-                ``nsnaps`` minus the lower bound. If ``None`` at most 30 values
-                evenly spread between ``nsnaps`` and the lower bound (at
-                least 2) are used, both included and rounded to
-                integers, so gaps between neighbours differ by at most
-                1; that is every integer in the range when it holds 30
-                or fewer. Defaults to None.
+                ``nsnaps - int(nsnaps * lower_minsamp_pct)``. If ``None``
+                at most 30 values evenly spread from ``nsnaps`` down to
+                ``max(int(nsnaps * lower_minsamp_pct), 2)`` are used,
+                both included and rounded to integers, so gaps between
+                neighbours differ by at most 1; that is every integer in
+                the range when it holds 30 or fewer. Defaults to None.
             xis (list[float] | None, optional): List of xis for OPTICS
                 clustering. This is ignored for HDBSCAN. If ``None`` the
                 given ``xis`` are used, or
                 [0.1, 0.05, 0.01, 0.005, 0.001, 0.0005, 0.0001, 0.00001]
                 if none were given. Defaults to None.
             whichH (list[str] | None, optional): Defines which water types
-                to search for. Any combination of "FCW", "HWC" and "WCW"
+                to search for. Any combination of "FCW", "HCW" and "WCW"
                 is allowed, or "onlyO" for oxygen clustering only. If
                 ``None`` the given ``water_types_to_find`` are used.
                 Defaults to None.
@@ -542,7 +550,7 @@ class WaterClustering:
                 ``clustering_algorithm`` is HDBSCAN its ignored. Defaults to
                 None.
             whichH (list[str] | None, optional): Defines which water types
-                to search for. Any combination of "FCW", "HWC" and "WCW"
+                to search for. Any combination of "FCW", "HCW" and "WCW"
                 is allowed, or "onlyO" for oxygen clustering only. If
                 ``None`` the given ``water_types_to_find`` are used.
                 Defaults to None.
@@ -643,12 +651,11 @@ class WaterClustering:
                 self.read_and_set_water_clust_options(partial_results_file)
                 # checked before the results loaded below replace the current ones
                 Odata, H1, H2 = self._check_data(Odata, H1, H2)
+                results = read_results(partial_results_file)
             except BaseException:
                 vars(self).update(previous)
                 raise
-            self._water_type, self._waterO, self._waterH1, self._waterH2 = read_results(
-                partial_results_file
-            )
+            self._water_type, self._waterO, self._waterH1, self._waterH2 = results
             if "onlyO" in self.water_types_to_find:
                 # onlyO waters have no hydrogens, as in a fresh run
                 self._waterH1, self._waterH2 = [], []
@@ -891,8 +898,8 @@ class WaterClustering:
 
         Returns:
             list[str]: Returns a list of strings containing water type
-            classification - "FCW" or "HCW" or "WCW". If "onlyO", only
-            oxygen clustering was performed.
+            classification - "FCW" or "HCW" or "WCW", or "O_clust" if
+            only oxygen clustering ("onlyO") was performed.
         """
         return self._water_type
 
@@ -902,7 +909,8 @@ class WaterClustering:
 
         Returns:
             list[np.ndarray]: Returns a list of 3D xyz
-            coordinates of oxygen positions in space
+            coordinates of oxygen positions in space, each the mean
+            position of the oxygens in its cluster
         """
         return self._waterO
 
@@ -912,17 +920,23 @@ class WaterClustering:
 
         Returns:
             list[np.ndarray]: Returns a list of 3D xyz
-            coordinates of first hydrogens' positions in space
+            coordinates of first hydrogens' positions in space: the
+            oxygen position plus the unit vector of the mean orientation
+            of the hydrogen's orientation cluster, so 1 A from the oxygen
+            (with ``normalize_orientations=False`` the vector instead has
+            the length of the oxygen cluster's first hydrogen 1
+            orientation)
         """
         return self._waterH1
 
     @property
     def waterH2(self) -> list[np.ndarray]:
-        """Coordinates of first Hydrogen atom of water molecules from clustering.
+        """Coordinates of second Hydrogen atom of water molecules from clustering.
 
         Returns:
             list[np.ndarray]: Returns a list of 3D xyz
-            coordinates of second hydrogens' positions in space
+            coordinates of second hydrogens' positions in space, placed
+            as in :py:attr:`waterH1`
         """
         return self._waterH2
 
@@ -935,6 +949,12 @@ class WaterClustering:
         dictionary that contains keys "O", "H1", "H2" and "type" which
         correspond to oxygen coordinates, hydrogen 1 coordinates,
         hydrogen 2 coordinates and water classification respectively.
+        The oxygen is the mean position of its oxygen cluster, and each
+        hydrogen is the oxygen plus the unit vector of a mean hydrogen
+        orientation, so 1 A from the oxygen (see :py:attr:`waterH1`), not
+        a mean hydrogen position.
+        Waters found by oxygen clustering only ("O_clust") have no
+        "H1" and "H2".
         """
         water_clusters = []
         for i in range(len(self._waterO)):
@@ -1034,7 +1054,12 @@ class WaterClustering:
                                 )
                                 print(dbgt)
                             ff: Figure = _oxygen_clustering_plot(
-                                Odata, clust, dbgt, self.debugO, self.plotreach
+                                Odata,
+                                clust,
+                                clusters,
+                                dbgt,
+                                self.debugO,
+                                self.plotreach,
                             )
                         waters, idcs = self._analyze_oxygen_clustering(
                             Odata,
@@ -1120,9 +1145,10 @@ class WaterClustering:
             returns two lists. First list contains valid conserved waters
             found. Each entry in the list is a list which contains the
             positions of oxygen, 2 hydrogen positions and water type
-            found, the second list is a list of lists which contain
-            arguments to be deleted if ``stop_after_frist_water_found``
-            is True, else the second list is empty.
+            found, the second is an array of the indices of the
+            oxygens of the clusters those waters were found in, to be
+            deleted from the data. If ``restart_after_find`` is True,
+            both stop at the first cluster that gives waters.
         """
         cluster_ids = np.unique(clusters[clusters != -1])
         cluster_ids.sort()
@@ -1136,11 +1162,14 @@ class WaterClustering:
             mask = clusters == k
             # Number of elements in oxygen cluster
             neioc = np.count_nonzero(mask)
-            # If number of elements in oxygen cluster is
-            # Nsnap*0.85<Nelem<Nsnap*1.15 then ignore
+            # Accept clusters of more than nsnaps*numbpct_oxygen and fewer than
+            # nsnaps*(2-numbpct_oxygen) oxygens.
             # Only the size is checked, not spatial compactness: a spread-out
             # cluster of the right size is accepted. An optional cutoff on the
             # maximum distance from the cluster centre could be added here.
+            # The lower end is strict: HDBSCAN's plain fit of a lone site labels
+            # exactly min_cluster_size points, and rejecting that size triggers
+            # the lone-site refit that labels the whole site.
             if min_neioc < neioc < max_neioc:
                 if self.verbose > 0:
                     print(f"O clust {k}, size {len(clusters[clusters == k])}\n")
@@ -1221,8 +1250,8 @@ class WaterClustering:
         In order to restart the clustering procedure the intermediate
         results and clustering options need to be known. This function
         enables one to save the clustering options upon the start of
-        clustering procedure. This happens automatically depending on
-        ``save_intermediate_results`` parameter.
+        clustering procedure. This happens automatically if
+        ``output_file`` is set.
 
             fname (str, optional): file name to save clustering options to.
         """
@@ -1374,7 +1403,7 @@ class WaterClustering:
                 raise ValueError(msg)
             min_samples = [minsamp]
         if xis is None:
-            return min_samples, self._given.get("xis", [0.05])
+            return min_samples, copy.copy(self._given.get("xis", [0.05]))
         if not isinstance(xis, float):
             msg = "xi must be a float"
             raise TypeError(msg)
@@ -1520,13 +1549,16 @@ class WaterClustering:
 def _oxygen_clustering_plot(
     Odata: np.ndarray,
     cc: OPTICS,
+    labels: np.ndarray,
     title: str,
     debugO: int,
     plotreach: bool = False,
 ) -> Figure:
     """Function for plotting oxygen clustering results.
 
-    For debuging oxygen clustering. Not ment for general usage.
+    For debuging oxygen clustering. Not ment for general usage. ``labels``
+    are the cluster labels used, which for OPTICS depend on the xi scanned
+    rather than the xi ``cc`` was fit with.
 
     """
     if type(cc) is not OPTICS:
@@ -1538,8 +1570,8 @@ def _oxygen_clustering_plot(
             ax: Axes = fig.add_subplot(1, 2, 1, projection="3d")
         else:
             ax = fig.add_subplot(1, 1, 1, projection="3d")
-        for k in np.sort(np.unique(cc.labels_)):
-            jaba = Odata[cc.labels_ == k]
+        for k in np.sort(np.unique(labels)):
+            jaba = Odata[labels == k]
             s = 10
             if k == -1:
                 s = 0.25
@@ -1547,7 +1579,7 @@ def _oxygen_clustering_plot(
                 jaba[:, 0],
                 jaba[:, 1],
                 jaba[:, 2],
-                label=f"{k} ({len(cc.labels_[cc.labels_ == k])})",
+                label=f"{k} ({len(labels[labels == k])})",
                 s=s,
             )
         ax.set_xlabel("X")
@@ -1557,23 +1589,24 @@ def _oxygen_clustering_plot(
         ax.legend()
         if plotreach:
             plt = _check_mpl_installation()
-            lblls = cc.labels_[cc.ordering_]
+            lblls = labels[cc.ordering_]
+            reachability = cc.reachability_[cc.ordering_]
             ax = fig.add_subplot(1, 2, 2)
             plt.gca().set_prop_cycle(None)
             space = np.arange(len(Odata))
-            ax.plot(space, cc.reachability_)
+            ax.plot(space, reachability)
             for clst in np.unique(lblls):
                 if clst == -1:
                     ax.plot(
                         space[lblls == clst],
-                        cc.reachability_[lblls == clst],
+                        reachability[lblls == clst],
                         label=f"{clst} ({len(space[lblls == clst])})",
                         color="blue",
                     )
                 else:
                     ax.plot(
                         space[lblls == clst],
-                        cc.reachability_[lblls == clst],
+                        reachability[lblls == clst],
                         label=f"{clst} ({len(space[lblls == clst])})",
                     )
             ax.legend()
