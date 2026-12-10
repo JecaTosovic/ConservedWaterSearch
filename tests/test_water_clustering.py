@@ -1326,6 +1326,23 @@ def test_cluster_size_window_excludes_both_ends():
     assert len(rows) == 60
 
 
+def _sklearn_as_cuml(monkeypatch):
+    # sklearn stands in for cuML, whose min_samples excludes the point itself
+    monkeypatch.setattr(
+        "ConservedWaterSearch.water_clustering.CUML_HDBSCAN",
+        lambda *, output_type, **params: HDBSCAN(
+            **{**params, "min_samples": params["min_samples"] + 1}, copy=True
+        ),
+    )
+
+
+def _fcw_orientations(rng, n):
+    angle = np.deg2rad(WATER_ANGLE_DEG)
+    H1 = np.array([1.0, 0.0, 0.0]) + rng.normal(scale=0.02, size=(n, 3))
+    H2 = np.array([np.cos(angle), np.sin(angle), 0.0])
+    return H1, H2 + rng.normal(scale=0.02, size=(n, 3))
+
+
 @pytest.mark.parametrize("algorithm", ["HDBSCAN", "HDBSCAN_GPU"])
 @pytest.mark.parametrize("method", _RUN_METHODS)
 def test_hdbscan_lone_site_falls_back_to_its_dense_core(monkeypatch, method, algorithm):
@@ -1336,19 +1353,10 @@ def test_hdbscan_lone_site_falls_back_to_its_dense_core(monkeypatch, method, alg
     site = site[np.lexsort(site.T[::-1])]
     core = WaterClustering(30)._fit_hdbscan(site, 30).labels_ == 0
     assert np.count_nonzero(core) == 25
-    angle = np.deg2rad(WATER_ANGLE_DEG)
-    H1 = np.array([1.0, 0.0, 0.0]) + rng.normal(scale=0.02, size=(30, 3))
-    H2 = np.array([np.cos(angle), np.sin(angle), 0.0])
-    H2 = H2 + rng.normal(scale=0.02, size=(30, 3))
+    H1, H2 = _fcw_orientations(rng, 30)
     H1[~core], H2[~core] = -H1[~core], -H2[~core]
     if algorithm == "HDBSCAN_GPU":
-        # sklearn stands in for cuML, whose min_samples excludes the point itself
-        monkeypatch.setattr(
-            "ConservedWaterSearch.water_clustering.CUML_HDBSCAN",
-            lambda *, output_type, **params: HDBSCAN(
-                **{**params, "min_samples": params["min_samples"] + 1}, copy=True
-            ),
-        )
+        _sklearn_as_cuml(monkeypatch)
     # single clustering takes min_samples 24 unless told, a fit with another core
     options = {"minsamp": 30} if method == "single_clustering" else {}
     wc = WaterClustering(30)
@@ -1386,6 +1394,54 @@ def test_hdbscan_finds_a_lone_site_of_realistic_spread():
         )
         assert len(wc.waterO) == 1, method
         assert np.linalg.norm(wc.waterO[0]) < 0.5, method
+
+
+@pytest.mark.parametrize("onlyO", [True, False])
+@pytest.mark.parametrize("algorithm", ["OPTICS", "HDBSCAN"])
+@pytest.mark.parametrize(
+    "method", ["multi_stage_reclustering", "quick_multi_stage_reclustering"]
+)
+def test_site_left_with_fewer_rows_than_nsnaps_is_found(method, algorithm, onlyO):
+    # once the 30-row site is found only its 25-row neighbour is left: fewer rows
+    # than nsnaps, but more than nsnaps * numbpct_oxygen, a size that is accepted
+    rng = np.random.default_rng(4010)
+    Odata = np.vstack(
+        [
+            rng.normal(scale=0.3, size=(30, 3)),
+            rng.normal(scale=0.3, size=(25, 3)) + np.array([3.0, 0.0, 0.0]),
+        ]
+    )
+    H1, H2 = (None, None) if onlyO else _fcw_orientations(rng, 55)
+    wc = WaterClustering(30, water_types_to_find=["onlyO"] if onlyO else ["FCW"])
+    getattr(wc, method)(Odata, H1, H2, clustering_algorithm=algorithm)
+    assert wc.water_type == ["O_clust" if onlyO else "FCW"] * 2
+    npt.assert_allclose(sorted(o[0] for o in wc.waterO), [0.0, 3.0], atol=0.2)
+
+
+@pytest.mark.parametrize("algorithm", ["OPTICS", "HDBSCAN", "HDBSCAN_GPU"])
+@pytest.mark.parametrize("method", _RUN_METHODS)
+@pytest.mark.parametrize("n_rows", [25, 24])
+def test_lone_site_with_fewer_rows_than_nsnaps(monkeypatch, n_rows, method, algorithm):
+    # with nsnaps 30, sites of more than 24 rows are accepted
+    if algorithm == "HDBSCAN_GPU":
+        _sklearn_as_cuml(monkeypatch)
+    site = np.random.default_rng(0).normal(scale=0.3, size=(n_rows, 3))
+    wc = WaterClustering(30)
+    getattr(wc, method)(
+        site, None, None, clustering_algorithm=algorithm, whichH=["onlyO"]
+    )
+    assert wc.water_type == (["O_clust"] if n_rows == 25 else [])
+
+
+def test_restart_with_fewer_rows_than_nsnaps(tmp_path):
+    out, dat = _checkpointed_files(tmp_path)
+    site = np.random.default_rng(0).normal(scale=0.3, size=(25, 3))
+    np.savetxt(dat, site)
+    wc = WaterClustering(30, water_types_to_find=["onlyO"])
+    wc.save_results(out)
+    wc.restart_cluster(out, dat)
+    assert wc.water_type == ["O_clust"]
+    npt.assert_allclose(wc.waterO, [site.mean(axis=0)])
 
 
 @pytest.mark.parametrize("distance", [2.5, 2.8])

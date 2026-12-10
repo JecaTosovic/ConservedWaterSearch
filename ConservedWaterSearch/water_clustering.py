@@ -1025,11 +1025,14 @@ class WaterClustering:
         for wt in [
             t for t in ("FCW", "HCW", "WCW", "onlyO") if t in self.water_types_to_find
         ]:
-            found: bool = False if len(Odata) < self.nsnaps else True
+            found: bool = self._enough_rows(len(Odata))
             while found:
                 found = False
                 # loop over minsamps- from N(snapshots) to 0.75*N(snapshots)
                 for i in self.min_samples:
+                    # sklearn rejects a min_samples above the number of rows
+                    if i > len(Odata):
+                        continue
                     if self.clustering_algorithm == "OPTICS":
                         clust: OPTICS | HDBSCAN = OPTICS(
                             min_samples=int(i), n_jobs=self.njobs
@@ -1112,11 +1115,10 @@ class WaterClustering:
                             if self.restart_data_file is not None:
                                 self._save_intermediate_data(Odata, H1, H2)
                             break
-                    if (found and self.restart_after_find) or len(Odata) < self.nsnaps:
+                    enough = self._enough_rows(len(Odata))
+                    if (found and self.restart_after_find) or not enough:
                         break
-                # check if size of remaining data set is bigger
-                # then number of snapshots
-                if len(Odata) < self.nsnaps or self.restart_after_find is False:
+                if not self.restart_after_find or not self._enough_rows(len(Odata)):
                     break
         if (self.debugH == 1 or self.debugO == 1) and self.plotend:
             plt = _check_mpl_installation()
@@ -1165,6 +1167,11 @@ class WaterClustering:
         if np.unique(labelled).size == 1 and self._size_accepted(labelled.size):
             return refit, refit.labels_
         return clust, clust.labels_
+
+    def _enough_rows(self, n):
+        """Whether ``n`` rows can hold an oxygen cluster of a size to accept."""
+        # below nsnaps, the middle of the size window, only if n is accepted
+        return n >= self.nsnaps or self._size_accepted(n)
 
     def _size_accepted(self, n):
         """Whether an oxygen cluster of ``n`` points has a size to accept.
@@ -1556,7 +1563,7 @@ class WaterClustering:
             msg = "Odata, H1 and H2 have to be of same length"
             raise ValueError(msg)
         # no grid is only a problem when enough data is left to cluster
-        if len(min_samples) == 0 and len(data[0]) >= self.nsnaps:
+        if len(min_samples) == 0 and self._enough_rows(len(data[0])):
             msg = (
                 f"no min_samples of 2 or more to cluster with for nsnaps={self.nsnaps}"
             )
