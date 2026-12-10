@@ -54,7 +54,8 @@ _DEFAULT_XIS = (0.1, 0.05, 0.01, 0.005, 0.001, 0.0005, 0.0001, 1e-05)
 # already reports some)
 _SITE_EPSILON = 2.0
 # largest RMS radius (Angstrom) of an oxygen cluster taken as a water: sites of
-# sigma up to 1 A stay below 2, diffuse leftovers of an accepted size go above
+# sigma up to 1 A stay below 2; of noise taken as a water, only that spread over
+# more than about 8 A goes above
 _MAX_SITE_RADIUS = 4.0
 
 
@@ -63,16 +64,22 @@ def _is_int(value) -> bool:
     return isinstance(value, numbers.Integral) and not isinstance(value, bool)
 
 
+def _writable(file_name):
+    """Return ``file_name`` with symlinks resolved, raising if it is read-only."""
+    file_name = os.path.realpath(file_name)
+    # os.replace and os.remove only need a writable directory, so would bypass this
+    if os.path.exists(file_name) and not os.access(file_name, os.W_OK):
+        msg = f"{file_name} is not writable"
+        raise PermissionError(msg)
+    return file_name
+
+
 @contextlib.contextmanager
 def _replacing(file_name):
     """Yield a file name to write; once written, it replaces ``file_name``."""
     # write next to the target and swap, so a failed write keeps the old file;
     # resolve symlinks so the link keeps pointing at the new content
-    file_name = os.path.realpath(file_name)
-    # os.replace only needs a writable directory, so it would bypass this
-    if os.path.exists(file_name) and not os.access(file_name, os.W_OK):
-        msg = f"{file_name} is not writable"
-        raise PermissionError(msg)
+    file_name = _writable(file_name)
     tmp_name = f"{file_name}.tmp"
     try:
         yield tmp_name
@@ -211,9 +218,9 @@ class WaterClustering:
                 only if its size is strictly between
                 ``nsnaps * numbpct_oxygen`` and
                 ``nsnaps * (2-numbpct_oxygen)``, both ends excluded, so
-                the value must be below 1 for any cluster to pass, and
-                the root mean square distance of its oxygens from their
-                mean position is at most 4 A. Defaults to 0.8.
+                the value must be below 1 for any cluster to pass. The
+                root mean square distance of its oxygens from their mean
+                position must also be at most 4 A. Defaults to 0.8.
             normalize_orientations (bool, optional): If orientations
                 should be normalised to unit length or not. Defaults to True.
             numbpct_hyd_orient_analysis (float, optional): Minimum
@@ -271,7 +278,10 @@ class WaterClustering:
                 ``None`` restarting is not possible and no restart file
                 is generated. Both ``restart_data_file`` and
                 ``output_file`` have to be provided for clustering
-                restarting. The file starts with a comment line,
+                restarting. A run, but not a restart, first removes an
+                existing file; every scan writes the file when it starts,
+                also if it finds no water, after each water found and when
+                it ends. The file starts with a comment line,
                 ``# waters N next TYPE K`` or ``# waters N finished`` (see
                 :py:meth:`restart_cluster`), so it is never empty. Defaults
                 to None.
@@ -378,6 +388,16 @@ class WaterClustering:
             setattr(self, name, value)
         # a fresh run starts without results; restart_cluster bypasses this
         self._waterO, self._waterH1, self._waterH2, self._water_type = [], [], [], []
+        if self.restart_data_file is not None:
+            # an earlier run's data file goes before this run's results file is
+            # written, so a crash before its first checkpoint leaves no data file
+            # rather than one that is not of these results; checked first, so a
+            # run that cannot write either file changes neither
+            if self.output_file is not None:
+                _writable(self.output_file)
+            data_file = _writable(self.restart_data_file)
+            if os.path.exists(data_file):
+                os.remove(data_file)
         self._scan_clustering_params(*data)
 
     def _run_options(self, clustering_algorithm, whichH, xis):
@@ -1068,8 +1088,8 @@ class WaterClustering:
         if self.output_file is not None:
             # rewrites the options and re-appends waters loaded by a restart
             self.save_results(self.output_file)
-        # a first checkpoint, so a restart never takes a data file of another run;
-        # after the results file, as every checkpoint
+        # the first checkpoint, after the results file as every one; until it is
+        # written a fresh run has no data file (see _run), a restart its old one
         if self.restart_data_file is not None:
             self._save_intermediate_data(Odata, H1, H2, start)
         # digests of (orientations, water types) whose analysis found no water;
@@ -1133,6 +1153,7 @@ class WaterClustering:
                                     f"{(2 - self.numbpct_oxygen) * self.nsnaps}; "
                                     f"(tar cls size={self.nsnaps} and numbpct="
                                     f"{self.numbpct_oxygen:.2f})\n"
+                                    f"Largest RMS radius: {_MAX_SITE_RADIUS} A\n"
                                     f"N(elements) for each cluster: {bb}\n"
                                 )
                                 print(dbgt)

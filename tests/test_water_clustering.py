@@ -492,6 +492,10 @@ class _SimulatedCrashError(Exception):
 _save_intermediate_data = WaterClustering._save_intermediate_data
 
 
+def _crash(self, *args):
+    raise _SimulatedCrashError
+
+
 def _run_until_first_checkpoint(monkeypatch, run, *args, **kwargs):
     """Call ``run``, simulating a crash right after its first water's checkpoint."""
     checkpoints = []
@@ -738,6 +742,13 @@ def test_read_only_results_file_is_kept(tmp_path):
         wc.multi_stage_reclustering(Odata, H1, H2, clustering_algorithm="HDBSCAN")
     assert out.read_text() == "old\n"
     assert os.listdir(tmp_path) == ["results.dat"]
+    # nor is the data file of an earlier run removed
+    dat = tmp_path / "data.dat"
+    dat.write_text("# waters 0 finished\n")
+    wc = WaterClustering(30, output_file=str(out), restart_data_file=str(dat))
+    with pytest.raises(PermissionError, match=r"results\.dat is not writable"):
+        wc.multi_stage_reclustering(Odata, H1, H2, clustering_algorithm="HDBSCAN")
+    assert dat.read_text() == "# waters 0 finished\n"
 
 
 def test_scalar_xis_are_wrapped():
@@ -1379,17 +1390,25 @@ def test_hdbscan_lone_site_falls_back_to_its_dense_core(monkeypatch, method, alg
     npt.assert_allclose(wc.waterO[0], site[core].mean(axis=0))
 
 
-def test_cluster_rms_radius_of_4_angstrom_is_accepted():
-    # 30 oxygens 4 A either side of their mean, then a little further
-    side = np.repeat([1.0, -1.0], 15)
-    for radius, accepted in ((4.0, True), (4.001, False)):
-        Odata = np.c_[radius * side, np.zeros((30, 2))]
-        wc = WaterClustering(30, water_types_to_find=["onlyO"])
-        clusters = np.zeros(30, dtype=int)
-        waters, _ = wc._analyze_oxygen_clustering(
-            Odata, None, None, clusters, ["onlyO"]
-        )
-        assert len(waters) == accepted
+@pytest.mark.parametrize(
+    ("distances", "accepted"),
+    [
+        ([4.0] * 15, True),
+        ([4.001] * 15, False),
+        # RMS radius 4.06 A, though most oxygens are 3 A out (mean 3.5 A)
+        ([3.0] * 14 + [11.0], False),
+        # RMS radius 3.89 A, though most oxygens are 4.2 A out (median)
+        ([4.2] * 8 + [3.5] * 7, True),
+    ],
+)
+def test_cluster_rms_radius_of_4_angstrom_is_accepted(distances, accepted):
+    # 30 oxygens in pairs either side of their mean, at these distances from it
+    half = np.array(distances)[:, None] * np.eye(3)[np.arange(15) % 3]
+    Odata = np.vstack([half, -half])
+    wc = WaterClustering(30, water_types_to_find=["onlyO"])
+    clusters = np.zeros(30, dtype=int)
+    waters, _ = wc._analyze_oxygen_clustering(Odata, None, None, clusters, ["onlyO"])
+    assert len(waters) == accepted
 
 
 def _shell(radius, n=30):
@@ -2203,30 +2222,47 @@ def test_restart_from_data_file_of_earlier_versions(tmp_path, monkeypatch, first
     assert wc.water_type == saved + reference.water_type[1:]
 
 
-@pytest.mark.parametrize("before", ["fresh", "stale", "restarted"])
-def test_restart_after_a_crash_before_the_first_water(tmp_path, monkeypatch, before):
+@pytest.mark.parametrize("stale", [False, True])
+def test_restart_after_a_crash_before_the_first_water(tmp_path, monkeypatch, stale):
     data = _four_sites()
     reference = WaterClustering(30)
     reference.multi_stage_reclustering(*data)
     out, dat = _checkpointed_files(tmp_path)
-    wc = WaterClustering(30, output_file=out, restart_data_file=dat)
-    if before == "stale":
+    if stale:
         # the files of a finished run of the same names
         WaterClustering(30, output_file=out, restart_data_file=dat).run(*data)
-    run = functools.partial(wc.multi_stage_reclustering, *data)
-    if before == "restarted":
-        _run_until_first_checkpoint(monkeypatch, run)
-        run = functools.partial(WaterClustering.create_from_files_and_restart, out, dat)
-
-    def crash(self, waters):
-        raise _SimulatedCrashError
-
+    wc = WaterClustering(30, output_file=out, restart_data_file=dat)
     with monkeypatch.context() as m:
-        m.setattr(WaterClustering, "_add_water_solutions", crash)
+        m.setattr(WaterClustering, "_add_water_solutions", _crash)
         with pytest.raises(_SimulatedCrashError):
-            run()
+            wc.multi_stage_reclustering(*data)
     wc = WaterClustering.create_from_files_and_restart(out, dat)
     _assert_same_results(wc, reference)
+
+
+@pytest.mark.parametrize(
+    "earlier", ["waters 1 finished", "waters 0 finished", "waters 0 next FCW 0", ""]
+)
+def test_crash_before_a_new_runs_first_checkpoint(tmp_path, monkeypatch, earlier):
+    # the data file of an earlier run of the same names, finished with or without
+    # a water, stopped before its first water, or of an earlier version
+    out, dat = _checkpointed_files(tmp_path)
+    rows = np.hstack(_four_sites())
+    rows[:, :3] += 100
+    np.savetxt(dat, rows, header=earlier)
+
+    def crash(self, *args):
+        raise _SimulatedCrashError
+
+    # the new run dies once its results file is written, before its data file
+    with monkeypatch.context() as m:
+        m.setattr(WaterClustering, "_save_intermediate_data", crash)
+        wc = WaterClustering(30, output_file=out, restart_data_file=dat)
+        with pytest.raises(_SimulatedCrashError):
+            wc.multi_stage_reclustering(*_four_sites())
+    assert read_results(out)[0] == []
+    with pytest.raises(FileNotFoundError, match="data file not found"):
+        WaterClustering.create_from_files_and_restart(out, dat)
 
 
 def _unit(v):
@@ -2259,11 +2295,20 @@ def _sites_and_noise(seed):
     return [np.vstack(arrays) for arrays in zip(*rows, strict=True)]
 
 
-@pytest.mark.parametrize("method", _RUN_METHODS)
-def test_restart_from_any_checkpoint_ends_as_the_run(tmp_path, monkeypatch, method):
-    # a set on which scanning the rows left again from the first water type and
-    # min_samples finds other waters, in every mode
-    data = _sites_and_noise(28)
+@pytest.mark.parametrize(
+    ("method", "seed"),
+    [
+        *((method, 28) for method in _RUN_METHODS),
+        ("quick_multi_stage_reclustering", 314),
+    ],
+)
+def test_restart_from_any_checkpoint_ends_as_the_run(
+    tmp_path, monkeypatch, method, seed
+):
+    # sets on which scanning the rows left again from the first water type and
+    # min_samples finds other waters; on 314 also from the min_samples value of
+    # the last water found
+    data = _sites_and_noise(seed)
     out, dat = _checkpointed_files(tmp_path)
     checkpoints = []
 
@@ -2278,12 +2323,19 @@ def test_restart_from_any_checkpoint_ends_as_the_run(tmp_path, monkeypatch, meth
     # the first as the scan starts, then one after each water found and one of
     # the finished run, from which a restart adds nothing
     assert len(checkpoints) >= 2
-    for files in checkpoints:
+    restart = functools.partial(WaterClustering.create_from_files_and_restart, out, dat)
+    for files, interrupted in itertools.product(checkpoints, [False, True]):
         for name, text in zip((out, dat), files, strict=True):
             Path(name).write_text(text)
-        _assert_same_results(
-            WaterClustering.create_from_files_and_restart(out, dat), wc
-        )
+        if interrupted:
+            # a restart that stops at its own first checkpoint, before any water
+            with monkeypatch.context() as m:
+                m.setattr(WaterClustering, "_add_water_solutions", _crash)
+                try:
+                    restart()
+                except _SimulatedCrashError:
+                    pass
+        _assert_same_results(restart(), wc)
 
 
 def test_hdbscan_gpu_gets_rows_in_one_order(monkeypatch):

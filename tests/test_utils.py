@@ -519,15 +519,21 @@ def test_annotations_resolve(module, nglview):
 
 
 def test_import_without_matplotlib_and_nglview():
-    # the annotations resolve too
+    # the annotations resolve too, the optional classes to typing.Any
     code = (
         "import importlib, sys, typing\n"
         "sys.modules.update(dict.fromkeys(['matplotlib', 'nglview'], None))\n"
         "from tests.test_utils import _functions_of\n"
-        "for name in ('hydrogen_orientation', 'utils', 'water_clustering'):\n"
+        "for name, classes in (\n"
+        "    ('hydrogen_orientation', ['Figure']),\n"
+        "    ('utils', ['NGLWidget']),\n"
+        "    ('water_clustering', ['Axes', 'Figure', 'NGLWidget']),\n"
+        "):\n"
         "    module = importlib.import_module(f'ConservedWaterSearch.{name}')\n"
         "    for function in _functions_of(module):\n"
         "        typing.get_type_hints(function)\n"
+        "    for cls in classes:\n"
+        "        assert getattr(module, cls) is typing.Any, (name, cls)\n"
     )
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     subprocess.run([sys.executable, "-c", code], check=True, cwd=root)
