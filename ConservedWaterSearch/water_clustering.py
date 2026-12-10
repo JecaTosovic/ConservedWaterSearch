@@ -1,16 +1,19 @@
 from __future__ import annotations
 
-# imported at run time, so typing.get_type_hints resolves the annotations
+from typing import Any
+
+# imported at run time, so typing.get_type_hints resolves the annotations, to
+# Any without the package
 try:
     from matplotlib.axes import Axes
     from matplotlib.figure import Figure
 except ImportError:
-    Axes = Figure = None
+    Axes = Figure = Any
 
 try:
     from nglview import NGLWidget
 except ImportError:
-    NGLWidget = None
+    NGLWidget = Any
 
 try:
     from cuml.cluster import HDBSCAN as CUML_HDBSCAN
@@ -22,6 +25,7 @@ import copy
 import hashlib
 import numbers
 import os
+import re
 import shutil
 import warnings
 from collections.abc import Iterable
@@ -259,7 +263,8 @@ class WaterClustering:
                 ``None`` restarting is not possible and no restart file
                 is generated. Both ``restart_data_file`` and
                 ``output_file`` have to be provided for clustering
-                restarting. Defaults to None.
+                restarting. The file starts with a comment line
+                ``# waters N``, so it is never empty. Defaults to None.
             output_file (str | None, optional): If ``None`` results are
                 not saved to a file. If string is provided results
                 (including temporary results) are saved to a file with
@@ -631,14 +636,21 @@ class WaterClustering:
     ) -> None:
         """Read the options and results and restart the clustering procedure.
 
-        The results read are kept and new waters are added to them, except
-        those written after the data file's checkpoint (by a run that
-        stopped before its next one), which are found again. If
-        ``output_file`` or ``restart_data_file`` is set, it is overwritten
-        with all results or the remaining data as clustering proceeds. The
-        options read become the values the run methods use for arguments
-        left as ``None``. If the files are rejected, the instance is left
-        unchanged.
+        The results read are kept and new waters are added to them. The data
+        file starts with a comment line ``# waters N``, so it is never empty:
+        N is the number of waters the results file held when the data file
+        was written. Waters past N, written by a run that stopped before its
+        next checkpoint, are dropped and found again, so after a crash the
+        restart continues from the last complete checkpoint with no water
+        lost or repeated; a results file with fewer than N waters is
+        rejected. Multi-stage reclustering then gives the result of an
+        uninterrupted run; quick multi-stage reclustering and single
+        clustering scan the rows left again from the start, so their result
+        can differ. If ``output_file`` or ``restart_data_file`` is set, it
+        is overwritten with all results or the remaining data as clustering
+        proceeds. The options read become the values the run methods use for
+        arguments left as ``None``. If the files are rejected, the instance
+        is left unchanged.
 
         Args:
             partial_data_file (str): File name of the file containing
@@ -649,10 +661,17 @@ class WaterClustering:
         """
         if os.path.isfile(partial_data_file):
             with open(partial_data_file) as f:
-                count = f.readline().split()
+                first = f.readline()
             # waters the results file held at this checkpoint; files of earlier
             # versions have no count, and every water read is kept
-            n_saved = int(count[2]) if count[:2] == ["#", "waters"] else None
+            count = re.fullmatch(r"# waters\s+(\d+)\s*", first)
+            if count is None and first.startswith("# waters"):
+                msg = (
+                    f"{partial_data_file} starts with {first.strip()!r}, not"
+                    " '# waters N' with N the number of waters saved"
+                )
+                raise ValueError(msg)
+            n_saved = None if count is None else int(count[1])
             with warnings.catch_warnings():
                 # the last water found can consume all data, leaving the file
                 # empty; zero rows then pass through below without clustering
@@ -678,6 +697,13 @@ class WaterClustering:
                 # checked before the results loaded below replace the current ones
                 Odata, H1, H2 = self._check_data(Odata, H1, H2)
                 results = read_results(partial_results_file)
+                if n_saved is not None and len(results[0]) < n_saved:
+                    msg = (
+                        f"{partial_results_file} holds {len(results[0])} waters,"
+                        f" fewer than the {n_saved} {partial_data_file} was"
+                        " saved with: the files are not of one run"
+                    )
+                    raise ValueError(msg)
             except BaseException:
                 vars(self).update(previous)
                 raise
@@ -1015,6 +1041,10 @@ class WaterClustering:
         if self.output_file is not None:
             # rewrites the options and re-appends waters loaded by a restart
             self.save_results(self.output_file)
+        # a first checkpoint, so a restart never takes a data file of another run;
+        # after the results file, as every checkpoint
+        if self.restart_data_file is not None:
+            self._save_intermediate_data(Odata, H1, H2)
         # digests of (orientations, water types) whose analysis found no water;
         # options can change between scans, so each scan starts empty
         self._failed_analyses: set[tuple[bytes, tuple]] = set()
@@ -1170,8 +1200,15 @@ class WaterClustering:
 
     def _enough_rows(self, n):
         """Whether ``n`` rows can hold an oxygen cluster of a size to accept."""
-        # below nsnaps, the middle of the size window, only if n is accepted
-        return n >= self.nsnaps or self._size_accepted(n)
+        # below nsnaps, the middle of the size window, only if n is accepted; not
+        # for HDBSCAN when its min_cluster_size is below 2, which sklearn rejects
+        return n >= self.nsnaps or (
+            self._size_accepted(n)
+            and (
+                self.clustering_algorithm == "OPTICS"
+                or int(self.nsnaps * self.numbpct_oxygen) >= 2
+            )
+        )
 
     def _size_accepted(self, n):
         """Whether an oxygen cluster of ``n`` points has a size to accept.

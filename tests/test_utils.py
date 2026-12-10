@@ -1,4 +1,5 @@
 import inspect
+import os
 import subprocess
 import sys
 import tempfile
@@ -491,11 +492,8 @@ def test_missing_optional_dependency(monkeypatch, module_attr, call):
         call()
 
 
-@pytest.mark.parametrize(
-    "module", [utils, hydrogen_orientation, water_clustering], ids=lambda m: m.__name__
-)
-def test_annotations_resolve(module, nglview):
-    pytest.importorskip("matplotlib")
+def _functions_of(module):
+    """Every function and method ``module`` defines."""
     functions = []
     for value in vars(module).values():
         if getattr(value, "__module__", None) != module.__name__:
@@ -506,15 +504,30 @@ def test_annotations_resolve(module, nglview):
             function = getattr(member, "__func__", getattr(member, "fget", member))
             if inspect.isfunction(function):
                 functions.append(function)
+    return functions
+
+
+@pytest.mark.parametrize(
+    "module", [utils, hydrogen_orientation, water_clustering], ids=lambda m: m.__name__
+)
+def test_annotations_resolve(module, nglview):
+    pytest.importorskip("matplotlib")
+    functions = _functions_of(module)
     assert functions
     for function in functions:
         typing.get_type_hints(function)
 
 
 def test_import_without_matplotlib_and_nglview():
+    # the annotations resolve too
     code = (
-        "import sys\n"
+        "import importlib, sys, typing\n"
         "sys.modules.update(dict.fromkeys(['matplotlib', 'nglview'], None))\n"
-        "import ConservedWaterSearch.water_clustering\n"
+        "from tests.test_utils import _functions_of\n"
+        "for name in ('hydrogen_orientation', 'utils', 'water_clustering'):\n"
+        "    module = importlib.import_module(f'ConservedWaterSearch.{name}')\n"
+        "    for function in _functions_of(module):\n"
+        "        typing.get_type_hints(function)\n"
     )
-    subprocess.run([sys.executable, "-c", code], check=True)
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    subprocess.run([sys.executable, "-c", code], check=True, cwd=root)

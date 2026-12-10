@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import platform
 import warnings
+from typing import Any
 
 import numpy as np
 
@@ -24,7 +25,7 @@ try:
     from nglview import NGLWidget
 except ImportError:
     ngl = None
-    NGLWidget = None
+    NGLWidget = Any
 
 
 def _check_mpl_installation():

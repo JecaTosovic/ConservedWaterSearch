@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from typing import Any
+
 try:
     import matplotlib.pyplot as plt
     from matplotlib.figure import Figure
 except ImportError:
     plt = None
-    Figure = None
+    Figure = Any
 
 import numpy as np
 from sklearn.cluster import OPTICS, KMeans
