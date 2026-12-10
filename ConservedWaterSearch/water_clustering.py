@@ -45,8 +45,9 @@ _DEFAULT_XIS = (0.1, 0.05, 0.01, 0.005, 0.001, 0.0005, 0.0001, 1e-05)
 # HDBSCAN cluster_selection_epsilon (Angstrom) a lone site is refit with. A lone
 # site of 30 points is taken whole up to sigma 0.3 A; at 0.5 A single clustering
 # takes 29 of them on average, MSRC and QMSRC the first refit in the size window,
-# 26; from 0.7 A only its core of about 25. Larger values report more waters in
-# diffuse leftovers (2.0 already reports some)
+# 26; at 0.7 A MSRC and QMSRC only its core of about 25, and single clustering
+# mostly misses it. Larger values report more waters in diffuse leftovers (2.0
+# already reports some)
 _SITE_EPSILON = 2.0
 
 
@@ -1038,6 +1039,7 @@ class WaterClustering:
                     for j in xis:
                         # recalculate reachability - OPTICS reachability has
                         # to be recaculated when changing minsamp
+                        core = None
                         if self.clustering_algorithm in ("HDBSCAN", "HDBSCAN_GPU"):
                             clust = self._fit_hdbscan(Odata, i)
                             clusters: np.ndarray = clust.labels_
@@ -1045,6 +1047,7 @@ class WaterClustering:
                             if len(Odata) < self.nsnaps * 2 and (
                                 np.unique(clusters[clusters != -1]).size == 1
                             ):
+                                core = clusters
                                 clust, clusters = self._refit_lone_site(Odata, i, clust)
                         elif self.clustering_algorithm == "OPTICS":
                             clusters = cluster_optics_xi(
@@ -1087,6 +1090,15 @@ class WaterClustering:
                             clusters,
                             [wt],
                         )
+                        # a whole lone site that gives no water: its dense core may
+                        if (
+                            len(waters) == 0
+                            and core is not None
+                            and not np.array_equal(core, clusters)
+                        ):
+                            waters, idcs = self._analyze_oxygen_clustering(
+                                Odata, H1, H2, core, [wt]
+                            )
                         if self.debugO == 1:
                             plt = _check_mpl_installation()
                             plt.close(ff)
@@ -1143,7 +1155,8 @@ class WaterClustering:
         The plain fit labels only the densest points of a lone site, often
         enough to pass the size check, so the refit that labels every point
         within ``_SITE_EPSILON`` is tried first and used when it gives a
-        single cluster of an accepted size. Only a single cluster, the root
+        single cluster of an accepted size; if that site gives no water, the
+        scan analyses the plain fit's labels too. Only a single cluster, the root
         of the tree, is refit: sklearn merges clusters split closer than
         epsilon, and fails doing so (scikit-learn#35473).
         """

@@ -1326,6 +1326,37 @@ def test_cluster_size_window_excludes_both_ends():
     assert len(rows) == 60
 
 
+@pytest.mark.parametrize("algorithm", ["HDBSCAN", "HDBSCAN_GPU"])
+@pytest.mark.parametrize("method", _RUN_METHODS)
+def test_hdbscan_lone_site_falls_back_to_its_dense_core(monkeypatch, method, algorithm):
+    # at min_samples 30 the plain fit labels the 25 densest oxygens, the refit all
+    # 30; the 5 outer molecules are flipped, so the whole site is no FCW, its core is
+    rng = np.random.default_rng(39)
+    site = rng.normal(scale=0.3, size=(30, 3))
+    site = site[np.lexsort(site.T[::-1])]
+    core = WaterClustering(30)._fit_hdbscan(site, 30).labels_ == 0
+    assert np.count_nonzero(core) == 25
+    angle = np.deg2rad(WATER_ANGLE_DEG)
+    H1 = np.array([1.0, 0.0, 0.0]) + rng.normal(scale=0.02, size=(30, 3))
+    H2 = np.array([np.cos(angle), np.sin(angle), 0.0])
+    H2 = H2 + rng.normal(scale=0.02, size=(30, 3))
+    H1[~core], H2[~core] = -H1[~core], -H2[~core]
+    if algorithm == "HDBSCAN_GPU":
+        # sklearn stands in for cuML, whose min_samples excludes the point itself
+        monkeypatch.setattr(
+            "ConservedWaterSearch.water_clustering.CUML_HDBSCAN",
+            lambda *, output_type, **params: HDBSCAN(
+                **{**params, "min_samples": params["min_samples"] + 1}, copy=True
+            ),
+        )
+    # single clustering takes min_samples 24 unless told, a fit with another core
+    options = {"minsamp": 30} if method == "single_clustering" else {}
+    wc = WaterClustering(30)
+    getattr(wc, method)(site, H1, H2, clustering_algorithm=algorithm, **options)
+    assert wc.water_type == ["FCW"]
+    npt.assert_allclose(wc.waterO[0], site[core].mean(axis=0))
+
+
 def test_hdbscan_lone_site_keeps_plain_fit_when_refit_is_too_big():
     # a halo of 12 oxygens 1.5 A out: at min_samples 30 the plain fit labels the
     # 25 densest oxygens, the refit all 42, too many, so the plain fit is used
