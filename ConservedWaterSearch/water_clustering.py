@@ -36,9 +36,11 @@ from ConservedWaterSearch.utils import (
 
 # xis OPTICS scans in multi-stage reclustering unless others are given
 _DEFAULT_XIS = (0.1, 0.05, 0.01, 0.005, 0.001, 0.0005, 0.0001, 1e-05)
-# HDBSCAN cluster_selection_epsilon (Angstrom) a lone site is refit with, a
-# trade-off: it joins sites spread up to sigma ~0.5 A, and larger values report
-# more waters in diffuse leftovers (2.0 already reports some)
+# HDBSCAN cluster_selection_epsilon (Angstrom) a lone site is refit with. A lone
+# site of 30 points is taken whole up to sigma 0.3 A; at 0.5 A single clustering
+# takes 29 of them on average, MSRC and QMSRC the first refit in the size window,
+# 26; from 0.7 A only its core of about 25. Larger values report more waters in
+# diffuse leftovers (2.0 already reports some)
 _SITE_EPSILON = 2.0
 
 
@@ -1015,7 +1017,7 @@ class WaterClustering:
                         if self.clustering_algorithm in ("HDBSCAN", "HDBSCAN_GPU"):
                             clust = self._fit_hdbscan(Odata, i)
                             clusters: np.ndarray = clust.labels_
-                            # a lone site: the plain fit labels only its densest
+                            # a lone site: the plain fit labels only its densest points
                             if len(Odata) < self.nsnaps * 2 and (
                                 np.unique(clusters[clusters != -1]).size == 1
                             ):
@@ -1120,13 +1122,21 @@ class WaterClustering:
         """
         refit = self._fit_hdbscan(Odata, min_samples, _SITE_EPSILON)
         labelled = refit.labels_[refit.labels_ != -1]
-        if np.unique(labelled).size == 1 and (
-            self.nsnaps * self.numbpct_oxygen
-            < labelled.size
-            < self.nsnaps * (2 - self.numbpct_oxygen)
-        ):
+        if np.unique(labelled).size == 1 and self._size_accepted(labelled.size):
             return refit, refit.labels_
         return clust, clust.labels_
+
+    def _size_accepted(self, n):
+        """Whether an oxygen cluster of ``n`` points has a size to accept.
+
+        More than ``nsnaps * numbpct_oxygen`` and fewer than
+        ``nsnaps * (2 - numbpct_oxygen)`` points, both ends excluded.
+        """
+        return (
+            self.nsnaps * self.numbpct_oxygen
+            < n
+            < self.nsnaps * (2 - self.numbpct_oxygen)
+        )
 
     def _analyze_oxygen_clustering(
         self,
@@ -1166,8 +1176,6 @@ class WaterClustering:
         """
         cluster_ids = np.unique(clusters[clusters != -1])
         cluster_ids.sort()
-        min_neioc = self.nsnaps * self.numbpct_oxygen
-        max_neioc = self.nsnaps * (2 - self.numbpct_oxygen)
         waters = []
         # make empty numpy array of integers
         idcs = np.array([], dtype=int)
@@ -1181,7 +1189,7 @@ class WaterClustering:
             # Only the size is checked, not spatial compactness: a spread-out
             # cluster of the right size is accepted. An optional cutoff on the
             # maximum distance from the cluster centre could be added here.
-            if min_neioc < neioc < max_neioc:
+            if self._size_accepted(neioc):
                 if self.verbose > 0:
                     print(f"O clust {k}, size {len(clusters[clusters == k])}\n")
                 O_center = np.mean(Odata[mask], axis=0)

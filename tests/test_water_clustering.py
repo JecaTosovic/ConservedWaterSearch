@@ -1295,7 +1295,7 @@ def test_hdbscan_finds_a_lone_water(method):
     npt.assert_allclose(wc.waterO[0], site.mean(axis=0))
 
 
-@pytest.mark.parametrize("method", ["single_clustering", "multi_stage_reclustering"])
+@pytest.mark.parametrize("method", _RUN_METHODS)
 def test_hdbscan_lone_site_is_found_whole(tmp_path, method):
     # in the order the run sorts it into, the plain fit at min_samples 24 labels
     # 25 of the 30 oxygens: more than min_cluster_size, so it would pass the
@@ -1311,6 +1311,18 @@ def test_hdbscan_lone_site_is_found_whole(tmp_path, method):
     # every oxygen of the site is in the water, and no row is left
     npt.assert_allclose(wc.waterO, [site.mean(axis=0)])
     assert os.path.getsize(dat) == 0
+
+
+def test_cluster_size_window_excludes_both_ends():
+    # with nsnaps 30 and numbpct_oxygen 0.8 clusters of 25 to 35 oxygens are
+    # accepted, 24 and 36 are not; a lone site's refit has the same window
+    sizes = [24, 25, 35, 36]
+    clusters = np.repeat(np.arange(len(sizes)), sizes)
+    Odata = 10.0 * np.repeat(clusters[:, None], 3, axis=1)
+    wc = WaterClustering(30, water_types_to_find=["onlyO"])
+    waters, rows = wc._analyze_oxygen_clustering(Odata, None, None, clusters, ["onlyO"])
+    assert [water[0][0] for water in waters] == [10.0, 20.0]
+    assert len(rows) == 60
 
 
 def test_hdbscan_lone_site_keeps_plain_fit_when_refit_is_too_big():
@@ -1920,7 +1932,9 @@ def test_rows_are_sorted_by_oxygen_then_hydrogens(tmp_path):
     left = np.array(
         [
             [50, 0, 0, 0, 0, 1, 0, 0, 1],
+            [50, 0, 0, 0, 0, 1, 0, 1, 0],
             [50, 0, 0, 0, 0, 1, 1, 0, 0],
+            [50, 0, 0, 0, 1, 0, 0, 0, 0],
             [50, 0, 0, 1, 0, 0, 0, 0, 0],
             [50, 0, 1, 0, 0, 0, 0, 0, 0],
             [50, 1, 0, 0, 0, 0, 0, 0, 0],
