@@ -1,4 +1,5 @@
 import copy
+import errno
 import functools
 import inspect
 import itertools
@@ -713,6 +714,15 @@ def test_save_results_writes_through_symlink(tmp_path):
     assert link.is_symlink()
     assert read_results(str(target))[0] == wc.water_type
     assert os.listdir(target.parent) == ["results.dat"]
+    # a new run writes through a link to the data file of an earlier run too
+    data = target.parent / "data.dat"
+    data.write_text("# waters 0 finished\n")
+    data_link = tmp_path / "data.dat"
+    data_link.symlink_to("scratch/data.dat")
+    wc = WaterClustering(30, output_file=str(link), restart_data_file=str(data_link))
+    wc.multi_stage_reclustering(*_fcw_sites(1)[:3])
+    assert data_link.is_symlink()
+    assert data.read_text().startswith("# waters 1 finished\n")
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
@@ -724,6 +734,14 @@ def test_save_results_keeps_file_mode(tmp_path):
     wc = _write_one_water_results(str(out), onlyO=False)
     assert out.stat().st_mode & 0o777 == 0o750
     assert read_results(str(out))[0] == wc.water_type
+    # a new run removes an earlier data file, but keeps its mode
+    dat = tmp_path / "data.dat"
+    dat.write_text("# waters 0 finished\n")
+    dat.chmod(0o750)
+    wc = WaterClustering(30, output_file=str(out), restart_data_file=str(dat))
+    wc.multi_stage_reclustering(*_fcw_sites(1)[:3])
+    assert dat.read_text().startswith("# waters 1 finished\n")
+    assert dat.stat().st_mode & 0o777 == 0o750
 
 
 @pytest.mark.skipif(
@@ -749,6 +767,40 @@ def test_read_only_results_file_is_kept(tmp_path):
     with pytest.raises(PermissionError, match=r"results\.dat is not writable"):
         wc.multi_stage_reclustering(Odata, H1, H2, clustering_algorithm="HDBSCAN")
     assert dat.read_text() == "# waters 0 finished\n"
+    # nor a read-only data file
+    out.chmod(0o644)
+    dat.chmod(0o444)
+    with pytest.raises(PermissionError, match=r"data\.dat is not writable"):
+        wc.multi_stage_reclustering(Odata, H1, H2, clustering_algorithm="HDBSCAN")
+    assert out.read_text() == "old\n"
+    assert dat.read_text() == "# waters 0 finished\n"
+
+
+@pytest.mark.parametrize("failure", ["no directory", "a directory", "disk full"])
+def test_new_run_failing_to_write_results_keeps_earlier_files(
+    tmp_path, monkeypatch, failure
+):
+    out, dat = _checkpointed_files(tmp_path)
+    _write_one_water_results(out, onlyO=False)
+    Path(dat).write_text("# waters 1 next FCW 0\n")
+    files = {name: Path(name).read_bytes() for name in (out, dat)}
+    output_file = out
+    if failure == "no directory":
+        output_file = str(tmp_path / "missing" / "results.dat")
+    elif failure == "a directory":
+        output_file = str(tmp_path / "results")
+        os.mkdir(output_file)
+    else:
+
+        def disk_full(self, file_name):
+            raise OSError(errno.ENOSPC, "No space left on device", file_name)
+
+        monkeypatch.setattr(WaterClustering, "_save_clustering_options", disk_full)
+    wc = WaterClustering(30, output_file=output_file, restart_data_file=dat)
+    match = {"no directory": "No such file", "a directory": "is a directory"}
+    with pytest.raises(OSError, match=match.get(failure, "No space left")):
+        wc.multi_stage_reclustering(*_fcw_sites(1)[:3])
+    assert {name: Path(name).read_bytes() for name in files} == files
 
 
 def test_scalar_xis_are_wrapped():
@@ -2250,13 +2302,9 @@ def test_crash_before_a_new_runs_first_checkpoint(tmp_path, monkeypatch, earlier
     rows = np.hstack(_four_sites())
     rows[:, :3] += 100
     np.savetxt(dat, rows, header=earlier)
-
-    def crash(self, *args):
-        raise _SimulatedCrashError
-
     # the new run dies once its results file is written, before its data file
     with monkeypatch.context() as m:
-        m.setattr(WaterClustering, "_save_intermediate_data", crash)
+        m.setattr(WaterClustering, "_save_intermediate_data", _crash)
         wc = WaterClustering(30, output_file=out, restart_data_file=dat)
         with pytest.raises(_SimulatedCrashError):
             wc.multi_stage_reclustering(*_four_sites())

@@ -65,12 +65,15 @@ def _is_int(value) -> bool:
 
 
 def _writable(file_name):
-    """Return ``file_name`` with symlinks resolved, raising if it is read-only."""
+    """Return ``file_name``, symlinks resolved, raising if a file cannot replace it."""
     file_name = os.path.realpath(file_name)
     # os.replace and os.remove only need a writable directory, so would bypass this
     if os.path.exists(file_name) and not os.access(file_name, os.W_OK):
         msg = f"{file_name} is not writable"
         raise PermissionError(msg)
+    if os.path.isdir(file_name):
+        msg = f"{file_name} is a directory"
+        raise IsADirectoryError(msg)
     return file_name
 
 
@@ -278,13 +281,16 @@ class WaterClustering:
                 ``None`` restarting is not possible and no restart file
                 is generated. Both ``restart_data_file`` and
                 ``output_file`` have to be provided for clustering
-                restarting. A run, but not a restart, first removes an
-                existing file; every scan writes the file when it starts,
-                also if it finds no water, after each water found and when
-                it ends. The file starts with a comment line,
-                ``# waters N next TYPE K`` or ``# waters N finished`` (see
-                :py:meth:`restart_cluster`), so it is never empty. Defaults
-                to None.
+                restarting. A run that is not a restart and has an
+                ``output_file`` removes an existing file once its new
+                results are written and before they replace the old ones,
+                so a crash in between leaves no data file rather than one of
+                another run; the new file keeps the old one's mode. Every
+                scan writes the file when it starts, also if it finds no
+                water, after each water found and when it ends. The file
+                starts with a comment line, ``# waters N next TYPE K`` or
+                ``# waters N finished`` (see :py:meth:`restart_cluster`), so
+                it is never empty. Defaults to None.
             output_file (str | None, optional): If ``None`` results are
                 not saved to a file. If string is provided results
                 (including temporary results) are saved to a file with
@@ -388,17 +394,7 @@ class WaterClustering:
             setattr(self, name, value)
         # a fresh run starts without results; restart_cluster bypasses this
         self._waterO, self._waterH1, self._waterH2, self._water_type = [], [], [], []
-        if self.restart_data_file is not None:
-            # an earlier run's data file goes before this run's results file is
-            # written, so a crash before its first checkpoint leaves no data file
-            # rather than one that is not of these results; checked first, so a
-            # run that cannot write either file changes neither
-            if self.output_file is not None:
-                _writable(self.output_file)
-            data_file = _writable(self.restart_data_file)
-            if os.path.exists(data_file):
-                os.remove(data_file)
-        self._scan_clustering_params(*data)
+        self._scan_clustering_params(*data, fresh=True)
 
     def _run_options(self, clustering_algorithm, whichH, xis):
         # None falls back to what was given to the constructor or read from a file,
@@ -644,20 +640,23 @@ class WaterClustering:
             file_name (str): File name to save results to.
         """
         with _replacing(file_name) as tmp_name:
-            self._save_clustering_options(tmp_name)
-            for i in range(len(self._waterO)):
-                if len(self._waterH1) == 0 and len(self._waterH2) == 0:
-                    _append_new_result(
-                        self._water_type[i], self._waterO[i], None, None, tmp_name
-                    )
-                else:
-                    _append_new_result(
-                        self._water_type[i],
-                        self._waterO[i],
-                        self._waterH1[i],
-                        self._waterH2[i],
-                        tmp_name,
-                    )
+            self._write_results(tmp_name)
+
+    def _write_results(self, file_name):
+        self._save_clustering_options(file_name)
+        for i in range(len(self._waterO)):
+            if len(self._waterH1) == 0 and len(self._waterH2) == 0:
+                _append_new_result(
+                    self._water_type[i], self._waterO[i], None, None, file_name
+                )
+            else:
+                _append_new_result(
+                    self._water_type[i],
+                    self._waterO[i],
+                    self._waterH1[i],
+                    self._waterH2[i],
+                    file_name,
+                )
 
     def restart_cluster(
         self,
@@ -1079,19 +1078,35 @@ class WaterClustering:
                 )
         return water_clusters
 
-    def _scan_clustering_params(self, Odata, H1=None, H2=None, start=(0, 0)):
+    def _scan_clustering_params(
+        self, Odata, H1=None, H2=None, start=(0, 0), fresh=False
+    ):
         """Scan for waters from ``start``, indices into the water types and grid.
 
         A checkpoint records where an uninterrupted run goes on from, so a
-        restart from it resumes there and ends as that run would.
+        restart from it resumes there and ends as that run would. ``fresh``
+        is a run that is not a restart.
         """
+        mode = None
         if self.output_file is not None:
             # rewrites the options and re-appends waters loaded by a restart
-            self.save_results(self.output_file)
-        # the first checkpoint, after the results file as every one; until it is
-        # written a fresh run has no data file (see _run), a restart its old one
+            with _replacing(self.output_file) as tmp_name:
+                self._write_results(tmp_name)
+                if fresh and self.restart_data_file is not None:
+                    # an earlier run's data file goes once these results are
+                    # written, before they replace the old ones: a run failing
+                    # until then changes nothing, and a crash until the first
+                    # checkpoint leaves no data file rather than one of another run
+                    data_file = _writable(self.restart_data_file)
+                    if os.path.exists(data_file):
+                        mode = os.stat(data_file).st_mode
+                        os.remove(data_file)
+        # the first checkpoint, after the results file as every one
         if self.restart_data_file is not None:
             self._save_intermediate_data(Odata, H1, H2, start)
+            if mode is not None:
+                # as a file replaced keeps its mode
+                os.chmod(os.path.realpath(self.restart_data_file), mode)
         # digests of (orientations, water types) whose analysis found no water;
         # options can change between scans, so each scan starts empty
         self._failed_analyses: set[tuple[bytes, tuple]] = set()
