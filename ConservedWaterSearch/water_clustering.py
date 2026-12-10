@@ -1,11 +1,16 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
+# imported at run time, so typing.get_type_hints resolves the annotations
+try:
     from matplotlib.axes import Axes
     from matplotlib.figure import Figure
+except ImportError:
+    Axes = Figure = None
+
+try:
     from nglview import NGLWidget
+except ImportError:
+    NGLWidget = None
 
 try:
     from cuml.cluster import HDBSCAN as CUML_HDBSCAN
@@ -1549,8 +1554,9 @@ class WaterClustering:
         # oxygen x, y, z, then H1 and H2 as tie-breakers (lexsort's last key leads)
         keys = [a[:, i] for a in reversed(data) if a is not None for i in (2, 1, 0)]
         order = np.lexsort(keys)
-        # indexing copies, so the caller's arrays are never changed
-        return [None if a is None else a[order] for a in data]
+        # indexing copies, so the caller's arrays are never changed; the sort takes
+        # -0.0 as 0.0, so + 0.0 makes them one, whichever order they were given in
+        return [None if a is None else a[order] + 0.0 for a in data]
 
     def _save_intermediate_data(self, Oxygen, H1, H2) -> None:
         if self.restart_data_file is not None:

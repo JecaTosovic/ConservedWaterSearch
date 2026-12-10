@@ -1,18 +1,11 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 try:
     import matplotlib.pyplot as plt
+    from matplotlib.figure import Figure
 except ImportError:
     plt = None
-
-if TYPE_CHECKING:
-    try:
-        from matplotlib.axes import Axes
-        from matplotlib.figure import Figure
-    except ImportError:
-        Axes, Figure = None, None
+    Figure = None
 
 import numpy as np
 from sklearn.cluster import OPTICS, KMeans

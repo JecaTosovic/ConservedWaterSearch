@@ -1,11 +1,15 @@
+import inspect
+import subprocess
+import sys
 import tempfile
 import threading
+import typing
 
 import numpy as np
 import numpy.testing as npt
 import pytest
 
-from ConservedWaterSearch import utils
+from ConservedWaterSearch import hydrogen_orientation, utils, water_clustering
 from ConservedWaterSearch.utils import (
     _append_new_result,
     _check_mpl_installation,
@@ -485,3 +489,32 @@ def test_missing_optional_dependency(monkeypatch, module_attr, call):
     monkeypatch.setattr(f"ConservedWaterSearch.utils.{module_attr}", None)
     with pytest.raises(ImportError, match="install"):
         call()
+
+
+@pytest.mark.parametrize(
+    "module", [utils, hydrogen_orientation, water_clustering], ids=lambda m: m.__name__
+)
+def test_annotations_resolve(module, nglview):
+    pytest.importorskip("matplotlib")
+    functions = []
+    for value in vars(module).values():
+        if getattr(value, "__module__", None) != module.__name__:
+            continue
+        members = vars(value).values() if inspect.isclass(value) else [value]
+        # methods, then the functions of classmethods and properties
+        for member in members:
+            function = getattr(member, "__func__", getattr(member, "fget", member))
+            if inspect.isfunction(function):
+                functions.append(function)
+    assert functions
+    for function in functions:
+        typing.get_type_hints(function)
+
+
+def test_import_without_matplotlib_and_nglview():
+    code = (
+        "import sys\n"
+        "sys.modules.update(dict.fromkeys(['matplotlib', 'nglview'], None))\n"
+        "import ConservedWaterSearch.water_clustering\n"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)

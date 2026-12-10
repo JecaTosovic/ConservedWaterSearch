@@ -4,7 +4,6 @@ from __future__ import annotations
 import os
 import platform
 import warnings
-from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -22,14 +21,10 @@ except ImportError:
 
 try:
     import nglview as ngl
+    from nglview import NGLWidget
 except ImportError:
     ngl = None
-
-if TYPE_CHECKING:
-    try:
-        from nglview import NGLWidget
-    except ImportError:
-        NGLWidget = None
+    NGLWidget = None
 
 
 def _check_mpl_installation():

@@ -2041,3 +2041,24 @@ def test_rows_are_sorted_by_oxygen_then_hydrogens(tmp_path):
     wc.single_clustering(rows[:, :3], rows[:, 3:6], rows[:, 6:])
     assert wc.water_type == ["FCW"]
     npt.assert_array_equal(np.loadtxt(dat), left)
+
+
+def test_signed_zeros_do_not_change_the_restart_data_file(tmp_path):
+    # the two rows left once the site is found differ only in the sign of a
+    # zero, which the sort takes as equal
+    left = np.array([[50, 0, 0, 1, 0, 0, 0, 1, 0], [50, -0.0, 0, 1, 0, 0, 0, 1, 0]])
+    Odata, H1, H2, _ = _fcw_sites(1)
+    rows = np.vstack([np.c_[Odata, H1, H2], left])
+    runs, files = [], []
+    # the same numbers in the other order, every zero negative
+    for k, given in enumerate((rows, np.where(rows == 0, -0.0, rows)[::-1])):
+        before = given.copy()
+        dat = tmp_path / f"data{k}.dat"
+        wc = WaterClustering(30, restart_data_file=str(dat))
+        wc.single_clustering(given[:, :3], given[:, 3:6], given[:, 6:])
+        assert given.tobytes() == before.tobytes()
+        runs.append(wc)
+        files.append(dat.read_bytes())
+    assert runs[0].water_type == ["FCW"]
+    _assert_same_results(runs[1], runs[0])
+    assert files[0] == files[1]
