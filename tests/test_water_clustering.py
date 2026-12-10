@@ -1310,7 +1310,8 @@ def test_hdbscan_lone_site_is_found_whole(tmp_path, method):
     )
     # every oxygen of the site is in the water, and no row is left
     npt.assert_allclose(wc.waterO, [site.mean(axis=0)])
-    assert os.path.getsize(dat) == 0
+    with open(dat) as f:
+        assert f.read() == "# waters 1\n"
 
 
 def test_cluster_size_window_excludes_both_ends():
@@ -1871,6 +1872,97 @@ def test_restart_data_file_rows_in_any_order(tmp_path, monkeypatch):
     wc = WaterClustering(30)
     wc.restart_cluster(out, dat)
     _assert_same_results(wc, reference)
+
+
+@pytest.mark.parametrize(
+    ("method", "onlyO"),
+    [(method, False) for method in _RUN_METHODS] + [("multi_stage_reclustering", True)],
+)
+@pytest.mark.parametrize(
+    "moment",
+    ["results_write", "results_rename", "between", "data_write", "data_rename"],
+)
+def test_restart_after_a_crash_at_any_moment(
+    tmp_path, monkeypatch, moment, method, onlyO
+):
+    data = _four_sites()
+    options = {"clustering_algorithm": "HDBSCAN"}
+    if onlyO:
+        data[1:] = [None, None]
+        options["whichH"] = ["onlyO"]
+    reference = WaterClustering(30)
+    getattr(reference, method)(*data, **options)
+    out, dat = _checkpointed_files(tmp_path)
+    renamed = {"results_rename": out, "data_rename": dat}.get(moment)
+    savetxt, replace = np.savetxt, os.replace
+    append = water_clustering._append_new_result
+    # the text of each complete data file; the run dies while saving the second
+    # site found (in SC and QMSRC the second water type)
+    checkpoints = []
+
+    def crashing_checkpoint(self, *rows):
+        if checkpoints and moment == "between":
+            raise _SimulatedCrashError
+        _save_intermediate_data(self, *rows)
+        with open(dat) as f:
+            checkpoints.append(f.read())
+
+    def crashing_append(water_type, *args):
+        if checkpoints and moment == "results_write":
+            with open(args[-1], "a") as f:
+                f.write(f"{water_type} 1.")
+            raise _SimulatedCrashError
+        append(water_type, *args)
+
+    def crashing_savetxt(fname, X, *args, **kwargs):
+        if checkpoints and moment == "data_write":
+            savetxt(fname, X[: len(X) // 2], *args, **kwargs)
+            raise _SimulatedCrashError
+        savetxt(fname, X, *args, **kwargs)
+
+    def crashing_replace(src, dst):
+        if checkpoints and renamed and dst == os.path.realpath(renamed):
+            raise _SimulatedCrashError
+        replace(src, dst)
+
+    with monkeypatch.context() as m:
+        m.setattr(WaterClustering, "_save_intermediate_data", crashing_checkpoint)
+        m.setattr(water_clustering, "_append_new_result", crashing_append)
+        m.setattr(np, "savetxt", crashing_savetxt)
+        m.setattr(os, "replace", crashing_replace)
+        wc = WaterClustering(30, output_file=out, restart_data_file=dat)
+        with pytest.raises(_SimulatedCrashError):
+            getattr(wc, method)(*data, **options)
+    # the data file is the last complete one, whatever the results file holds
+    with open(dat) as f:
+        assert f.read() == checkpoints[-1]
+    wc = WaterClustering(30)
+    wc.restart_cluster(out, dat)
+    _assert_same_results(wc, reference)
+    wc = WaterClustering.create_from_files_and_restart(out, dat)
+    _assert_same_results(wc, reference)
+    types, waterO, _, _ = read_results(out)
+    assert types == reference.water_type
+    assert np.array_equal(waterO, reference.waterO)
+
+
+def test_restart_from_data_file_of_earlier_versions(tmp_path, monkeypatch):
+    data = _four_sites()
+    reference = WaterClustering(30)
+    reference.multi_stage_reclustering(*data)
+    out, dat = _checkpointed_files(tmp_path)
+    wc = WaterClustering(30, output_file=out, restart_data_file=dat)
+    _run_until_first_checkpoint(monkeypatch, wc.multi_stage_reclustering, *data)
+    # earlier versions saved no count of waters, so every water read is kept,
+    # also one written after the checkpoint
+    np.savetxt(dat, np.loadtxt(dat))
+    with open(out, "a") as f:
+        f.write("FCW 0 0 0 1 0 0 0 1 0\n")
+    saved = read_results(out)[0]
+    assert len(saved) == 2
+    wc = WaterClustering(30)
+    wc.restart_cluster(out, dat)
+    assert wc.water_type == saved + reference.water_type[1:]
 
 
 def test_hdbscan_gpu_gets_rows_in_one_order(monkeypatch):

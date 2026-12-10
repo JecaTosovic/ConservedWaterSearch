@@ -12,6 +12,7 @@ try:
 except ImportError:
     CUML_HDBSCAN = None
 
+import contextlib
 import copy
 import hashlib
 import numbers
@@ -47,6 +48,27 @@ _SITE_EPSILON = 2.0
 def _is_int(value) -> bool:
     # bool is an Integral, but never a valid count
     return isinstance(value, numbers.Integral) and not isinstance(value, bool)
+
+
+@contextlib.contextmanager
+def _replacing(file_name):
+    """Yield a file name to write; once written, it replaces ``file_name``."""
+    # write next to the target and swap, so a failed write keeps the old file;
+    # resolve symlinks so the link keeps pointing at the new content
+    file_name = os.path.realpath(file_name)
+    # os.replace only needs a writable directory, so it would bypass this
+    if os.path.exists(file_name) and not os.access(file_name, os.W_OK):
+        msg = f"{file_name} is not writable"
+        raise PermissionError(msg)
+    tmp_name = f"{file_name}.tmp"
+    try:
+        yield tmp_name
+        if os.path.exists(file_name):
+            shutil.copymode(file_name, tmp_name)
+        os.replace(tmp_name, file_name)
+    finally:
+        if os.path.exists(tmp_name):
+            os.remove(tmp_name)
 
 
 class WaterClustering:
@@ -580,15 +602,7 @@ class WaterClustering:
         Args:
             file_name (str): File name to save results to.
         """
-        # write next to the target and swap, so a failed write keeps the old file;
-        # resolve symlinks so the link keeps pointing at the new content
-        file_name = os.path.realpath(file_name)
-        # os.replace only needs a writable directory, so it would bypass this
-        if os.path.exists(file_name) and not os.access(file_name, os.W_OK):
-            msg = f"results file {file_name} is not writable"
-            raise PermissionError(msg)
-        tmp_name = f"{file_name}.tmp"
-        try:
+        with _replacing(file_name) as tmp_name:
             self._save_clustering_options(tmp_name)
             for i in range(len(self._waterO)):
                 if len(self._waterH1) == 0 and len(self._waterH2) == 0:
@@ -603,12 +617,6 @@ class WaterClustering:
                         self._waterH2[i],
                         tmp_name,
                     )
-            if os.path.exists(file_name):
-                shutil.copymode(file_name, tmp_name)
-            os.replace(tmp_name, file_name)
-        finally:
-            if os.path.exists(tmp_name):
-                os.remove(tmp_name)
 
     def restart_cluster(
         self,
@@ -617,7 +625,9 @@ class WaterClustering:
     ) -> None:
         """Read the options and results and restart the clustering procedure.
 
-        The results read are kept and new waters are added to them. If
+        The results read are kept and new waters are added to them, except
+        those written after the data file's checkpoint (by a run that
+        stopped before its next one), which are found again. If
         ``output_file`` or ``restart_data_file`` is set, it is overwritten
         with all results or the remaining data as clustering proceeds. The
         options read become the values the run methods use for arguments
@@ -632,6 +642,11 @@ class WaterClustering:
                 results with determined water coordinates.
         """
         if os.path.isfile(partial_data_file):
+            with open(partial_data_file) as f:
+                count = f.readline().split()
+            # waters the results file held at this checkpoint; files of earlier
+            # versions have no count, and every water read is kept
+            n_saved = int(count[2]) if count[:2] == ["#", "waters"] else None
             with warnings.catch_warnings():
                 # the last water found can consume all data, leaving the file
                 # empty; zero rows then pass through below without clustering
@@ -660,7 +675,11 @@ class WaterClustering:
             except BaseException:
                 vars(self).update(previous)
                 raise
-            self._water_type, self._waterO, self._waterH1, self._waterH2 = results
+            # waters written after the checkpoint have their rows still in the
+            # data, so they are found again
+            self._water_type, self._waterO, self._waterH1, self._waterH2 = (
+                r[:n_saved] for r in results
+            )
             if "onlyO" in self.water_types_to_find:
                 # onlyO waters have no hydrogens, as in a fresh run
                 self._waterH1, self._waterH2 = [], []
@@ -1070,6 +1089,9 @@ class WaterClustering:
                             found = True
                             Odata, H1, H2 = self._delete_data(idcs, Odata, H1, H2)
                             self._add_water_solutions(waters)
+                            # results first: the data file's checkpoint commits them
+                            if self.output_file is not None:
+                                self.save_results(self.output_file)
                             if self.restart_data_file is not None:
                                 self._save_intermediate_data(Odata, H1, H2)
                             break
@@ -1533,9 +1555,13 @@ class WaterClustering:
     def _save_intermediate_data(self, Oxygen, H1, H2) -> None:
         if self.restart_data_file is not None:
             if H1 is not None and H2 is not None:
-                np.savetxt(self.restart_data_file, np.c_[Oxygen, H1, H2])
+                data = np.c_[Oxygen, H1, H2]
             else:
-                np.savetxt(self.restart_data_file, np.c_[Oxygen])
+                data = np.c_[Oxygen]
+            # the waters the results file holds now; a restart drops any written
+            # after this, before a crash, as their rows are still in this file
+            with _replacing(self.restart_data_file) as tmp_name:
+                np.savetxt(tmp_name, data, header=f"waters {len(self._waterO)}")
 
     def _add_water_solutions(
         self,
@@ -1555,17 +1581,6 @@ class WaterClustering:
                 H2 = i[2]
                 self._waterH1.append(H1)
                 self._waterH2.append(H2)
-            else:
-                H1 = None
-                H2 = None
-            if self.output_file is not None:
-                _append_new_result(
-                    tip,
-                    O_coord,
-                    H1,
-                    H2,
-                    self.output_file,
-                )
             self._waterO.append(O_coord)
             self._water_type.append(tip)
 
