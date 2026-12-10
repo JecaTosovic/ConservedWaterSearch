@@ -830,6 +830,8 @@ def find_weakly_conserved_orientations(
     else:
         used = []
         weakly = []
+        # clusters with a valid partner, reported pairs are only new ones
+        credited = []
         # loop over OPTICS clusters
         for ii in lbls:
             # check if in used
@@ -837,9 +839,8 @@ def find_weakly_conserved_orientations(
                 continue
             # loop over clusters but not ii
             for jj in lbls[lbls != ii]:
-                # check if already used
-                if jj in used:
-                    continue
+                # a used partner still counts, so a cluster whose only partner
+                # is already paired is credited too
                 angsij = __angles_to_mean_direction(
                     orientations[labels == jj], orientations[labels == ii]
                 )
@@ -858,11 +859,13 @@ def find_weakly_conserved_orientations(
                     np.abs(np.mean(angsji) - 104.5) < angdiff_cutoff
                     and np.std(angsji) < angstd_cutoff
                 ):
-                    weakly.append([ii, jj])
-                    used.append(ii)
-                    used.append(jj)
-        # ii is in used once per partner: count each cluster (and -1) once
-        total = np.count_nonzero(np.isin(labels, used))
+                    credited.extend((ii, jj))
+                    if jj not in used:
+                        weakly.append([ii, jj])
+                        used.append(ii)
+                        used.append(jj)
+        # each credited cluster (and -1) counts once
+        total = np.count_nonzero(np.isin(labels, credited))
         if verbose > 2:
             print("total length=", total, ">", 2 * neioc * pct_explained)
             for ws in weakly:

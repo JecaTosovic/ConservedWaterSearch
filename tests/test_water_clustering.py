@@ -1165,8 +1165,8 @@ def set1_orientations():
 
 @pytest.mark.parametrize("algorithm", ["OPTICS", "HDBSCAN"])
 def test_water_types_found_in_fixed_order(set1_orientations, algorithm):
-    # in set1 the FCW and HCW sites also pass the WCW test, so a user order that
-    # puts WCW first must not change what is found
+    # with WCW checked first every set1 site comes out WCW, the FCW and HCW ones
+    # too, so a user order that puts WCW first must not change what is found
     Odata, H1, H2 = set1_orientations
     canonical, reversed_order = WaterClustering(30), WaterClustering(30)
     canonical.single_clustering(
@@ -1179,6 +1179,16 @@ def test_water_types_found_in_fixed_order(set1_orientations, algorithm):
     assert reversed_order.water_type == canonical.water_type
     for attr in ("waterO", "waterH1", "waterH2"):
         npt.assert_array_equal(getattr(reversed_order, attr), getattr(canonical, attr))
+
+
+def test_fcw_found_before_hcw():
+    # this site is HCW for the HCW test alone and FCW for the FCW test alone
+    orientations = np.loadtxt("tests/data/conserved_sample_FCW.dat")
+    n = len(orientations) // 2
+    Odata = np.random.default_rng(0).normal(scale=0.05, size=(n, 3))
+    wc = WaterClustering(n, water_types_to_find=["HCW", "FCW"])
+    wc.single_clustering(Odata, orientations[:n], orientations[n:])
+    assert wc.water_type == ["FCW"]
 
 
 def _spy_on_orientation_analysis(monkeypatch):
