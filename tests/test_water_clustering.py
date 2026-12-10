@@ -1379,6 +1379,45 @@ def test_hdbscan_lone_site_falls_back_to_its_dense_core(monkeypatch, method, alg
     npt.assert_allclose(wc.waterO[0], site[core].mean(axis=0))
 
 
+def test_cluster_rms_radius_of_4_angstrom_is_accepted():
+    # 30 oxygens 4 A either side of their mean, then a little further
+    side = np.repeat([1.0, -1.0], 15)
+    for radius, accepted in ((4.0, True), (4.001, False)):
+        Odata = np.c_[radius * side, np.zeros((30, 2))]
+        wc = WaterClustering(30, water_types_to_find=["onlyO"])
+        clusters = np.zeros(30, dtype=int)
+        waters, _ = wc._analyze_oxygen_clustering(
+            Odata, None, None, clusters, ["onlyO"]
+        )
+        assert len(waters) == accepted
+
+
+def _shell(radius, n=30):
+    """``n`` oxygens spread evenly over a sphere: their RMS radius is ``radius``."""
+    k = np.arange(n) + 0.5
+    polar, azimuth = np.arccos(1 - 2 * k / n), np.pi * (1 + 5**0.5) * k
+    x, y = np.cos(azimuth) * np.sin(polar), np.sin(azimuth) * np.sin(polar)
+    return radius * np.column_stack([x, y, np.cos(polar)])
+
+
+@pytest.mark.parametrize("onlyO", [True, False])
+@pytest.mark.parametrize("algorithm", ["OPTICS", "HDBSCAN"])
+@pytest.mark.parametrize(
+    ("oxygens", "found"),
+    [("shell of 3.9 A", True), ("shell of 4.1 A", False), ("20 A box", False)],
+)
+def test_spread_out_cluster_is_no_water(oxygens, found, algorithm, onlyO):
+    Odata = {
+        "shell of 3.9 A": _shell(3.9),
+        "shell of 4.1 A": _shell(4.1),
+        "20 A box": np.random.default_rng(1).uniform(0, 20, size=(30, 3)),
+    }[oxygens]
+    H1, H2 = (None, None) if onlyO else _fcw_orientations(np.random.default_rng(0), 30)
+    wc = WaterClustering(30, water_types_to_find=["onlyO"] if onlyO else ["FCW"])
+    wc.multi_stage_reclustering(Odata, H1, H2, clustering_algorithm=algorithm)
+    assert wc.water_type == (["O_clust" if onlyO else "FCW"] if found else [])
+
+
 def test_hdbscan_lone_site_keeps_plain_fit_when_refit_is_too_big():
     # a halo of 12 oxygens 1.5 A out: at min_samples 30 the plain fit labels the
     # 25 densest oxygens, the refit all 42, too many, so the plain fit is used

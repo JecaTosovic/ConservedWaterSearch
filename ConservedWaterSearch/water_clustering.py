@@ -53,6 +53,9 @@ _DEFAULT_XIS = (0.1, 0.05, 0.01, 0.005, 0.001, 0.0005, 0.0001, 1e-05)
 # mostly misses it. Larger values report more waters in diffuse leftovers (2.0
 # already reports some)
 _SITE_EPSILON = 2.0
+# largest RMS radius (Angstrom) of an oxygen cluster taken as a water: sites of
+# sigma up to 1 A stay below 2, diffuse leftovers of an accepted size go above
+_MAX_SITE_RADIUS = 4.0
 
 
 def _is_int(value) -> bool:
@@ -105,6 +108,10 @@ class WaterClustering:
     while SC is very quick but results are worse and significant amount of
     waters might not be identified at all. For more details see
     :cite:`conservedwatersearch2022`.
+
+    An oxygen cluster is taken as a water site only if its size is accepted
+    (see ``numbpct_oxygen``) and it is not spread out: the root mean square
+    distance of its oxygens from their mean position must be at most 4 A.
 
     The waters found are in :py:attr:`water_clusters`: each oxygen at the mean
     position of its oxygen cluster, and each hydrogen 1 A from it (with the
@@ -204,8 +211,9 @@ class WaterClustering:
                 only if its size is strictly between
                 ``nsnaps * numbpct_oxygen`` and
                 ``nsnaps * (2-numbpct_oxygen)``, both ends excluded, so
-                the value must be below 1 for any cluster to pass.
-                Defaults to 0.8.
+                the value must be below 1 for any cluster to pass, and
+                the root mean square distance of its oxygens from their
+                mean position is at most 4 A. Defaults to 0.8.
             normalize_orientations (bool, optional): If orientations
                 should be normalised to unit length or not. Defaults to True.
             numbpct_hyd_orient_analysis (float, optional): Minimum
@@ -1218,16 +1226,31 @@ class WaterClustering:
         The plain fit labels only the densest points of a lone site, often
         enough to pass the size check, so the refit that labels every point
         within ``_SITE_EPSILON`` is tried first and used when it gives a
-        single cluster of an accepted size; if that site gives no water, the
-        scan analyses the plain fit's labels too. Only a single cluster, the root
+        single cluster that is accepted (by size and spread, else the plain
+        fit is used); if that site gives no water, the scan analyses the
+        plain fit's labels too. Only a single cluster, the root
         of the tree, is refit: sklearn merges clusters split closer than
         epsilon, and fails doing so (scikit-learn#35473).
         """
         refit = self._fit_hdbscan(Odata, min_samples, _SITE_EPSILON)
-        labelled = refit.labels_[refit.labels_ != -1]
-        if np.unique(labelled).size == 1 and self._size_accepted(labelled.size):
+        labelled = refit.labels_ != -1
+        if np.unique(refit.labels_[labelled]).size == 1 and self._cluster_accepted(
+            Odata[labelled]
+        ):
             return refit, refit.labels_
         return clust, clust.labels_
+
+    def _cluster_accepted(self, Opoints):
+        """Whether an oxygen cluster is accepted: by size, if not spread out.
+
+        Its size must be accepted (see :py:meth:`_size_accepted`) and the
+        root mean square distance of its oxygens from their mean position
+        at most ``_MAX_SITE_RADIUS``.
+        """
+        if not self._size_accepted(len(Opoints)):
+            return False
+        centred = Opoints - Opoints.mean(axis=0)
+        return np.sqrt((centred**2).sum(axis=1).mean()) <= _MAX_SITE_RADIUS
 
     def _enough_rows(self, n):
         """Whether ``n`` rows can hold an oxygen cluster of a size to accept."""
@@ -1297,14 +1320,9 @@ class WaterClustering:
         # Loop over all oxygen clusters (-1 is non cluster)
         for k in cluster_ids:
             mask = clusters == k
-            # Number of elements in oxygen cluster
-            neioc = np.count_nonzero(mask)
-            # Accept clusters of more than nsnaps*numbpct_oxygen and fewer than
-            # nsnaps*(2-numbpct_oxygen) oxygens.
-            # Only the size is checked, not spatial compactness: a spread-out
-            # cluster of the right size is accepted. An optional cutoff on the
-            # maximum distance from the cluster centre could be added here.
-            if self._size_accepted(neioc):
+            # more than nsnaps*numbpct_oxygen and fewer than
+            # nsnaps*(2-numbpct_oxygen) oxygens, not spread out
+            if self._cluster_accepted(Odata[mask]):
                 if self.verbose > 0:
                     print(f"O clust {k}, size {len(clusters[clusters == k])}\n")
                 O_center = np.mean(Odata[mask], axis=0)
