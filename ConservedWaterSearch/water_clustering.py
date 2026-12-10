@@ -78,6 +78,10 @@ class WaterClustering:
     default ``normalize_orientations``) along a mean hydrogen orientation, not
     at a mean hydrogen position.
 
+    The rows of the data (one water molecule each) are sorted by their
+    coordinates before clustering, so the results do not depend on the order
+    they are given in; they can differ from those of versions that kept it.
+
     ``clustering_algorithm``, ``water_types_to_find``, ``xis`` and
     ``min_samples`` changed on the instance after construction are used by
     :py:meth:`run`, but not by the run methods, which fall back to the
@@ -1504,7 +1508,12 @@ class WaterClustering:
             if self.nsnaps < 2:
                 msg += "; use 2 or more snapshots"
             raise ValueError(msg)
-        return data
+        # one canonical row order, so results do not depend on the caller's: by
+        # oxygen x, y, z, then H1 and H2 as tie-breakers (lexsort's last key leads)
+        keys = [a[:, i] for a in reversed(data) if a is not None for i in (2, 1, 0)]
+        order = np.lexsort(keys)
+        # indexing copies, so the caller's arrays are never changed
+        return [None if a is None else a[order] for a in data]
 
     def _save_intermediate_data(self, Oxygen, H1, H2) -> None:
         if self.restart_data_file is not None:

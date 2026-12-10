@@ -261,8 +261,7 @@ def sort_data_by_x(data):
 
 
 def _load_cluster_dataset(dataset_name):
-    config = DATASET_CONFIGS[dataset_name]
-    data, _ = generate_dataset(config["seed"], config["layout"], config["hcw_modes"])
+    data, _ = generate_dataset(DATASET_CONFIGS[dataset_name]["seed"])
     Opos = data[:, :3]
     H1pos = data[:, 3:6]
     H2pos = data[:, 6:9]
@@ -282,36 +281,24 @@ def _match_results_to_centers(wc, centers, tol=0.25):
     return mapping
 
 
-def _expanded_centers(centers):
-    normed = []
-    for center_vec in centers:
-        normed_center = center_vec / np.linalg.norm(center_vec)
-        normed.append(normed_center)
-    for i in range(len(normed)):
-        for j in range(i + 1, len(normed)):
-            summed = normed[i] + normed[j]
-            norm = np.linalg.norm(summed)
-            if norm > 1e-6:
-                normed.append(summed / norm)
-    return normed
-
-
-def _orientation_close(vec, centers, tol=0.25):
-    vec = vec / np.linalg.norm(vec)
-    for center_vec in _expanded_centers(centers):
-        center_normed = center_vec / np.linalg.norm(center_vec)
-        if np.linalg.norm(vec - center_normed) < tol:
-            return True
-    return False
-
-
-def _angle_near_water(h1, h2, tol_deg=15.0):
-    h1 = h1 / np.linalg.norm(h1)
-    h2 = h2 / np.linalg.norm(h2)
-    dot = float(np.dot(h1, h2))
+def _angle_deg(vec1, vec2):
+    vec1 = vec1 / np.linalg.norm(vec1)
+    vec2 = vec2 / np.linalg.norm(vec2)
+    dot = float(np.dot(vec1, vec2))
     dot = max(-1.0, min(1.0, dot))
-    angle = np.rad2deg(np.arccos(dot))
-    return abs(angle - 104.5) < tol_deg
+    return float(np.rad2deg(np.arccos(dot)))
+
+
+def _state_of(h1, h2, states, tol_deg=10.0):
+    """Index of the one built (H1, H2) state a water's hydrogens are, either way."""
+    found = [
+        k
+        for k, (a, b) in enumerate(states)
+        if max(_angle_deg(h1, a), _angle_deg(h2, b)) < tol_deg
+        or max(_angle_deg(h1, b), _angle_deg(h2, a)) < tol_deg
+    ]
+    assert len(found) == 1
+    return found[0]
 
 
 @pytest.mark.parametrize("dataset_name", sorted(DATASET_CONFIGS.keys()))
@@ -345,7 +332,7 @@ def test_clustering_all_water_types(request, dataset_name, clustering_func, algo
         _require_gpu()
         if (clustering_func, dataset_name) == ("multi_stage_reclustering", "set2"):
             # cuML numbers clusters differently, so waters are removed in another
-            # order; CPU MSRC also misses a site here for some input row orders
+            # order
             request.applymarker(
                 pytest.mark.xfail(reason="MSRC depends on cluster order")
             )
@@ -356,76 +343,55 @@ def test_clustering_all_water_types(request, dataset_name, clustering_func, algo
     func(Odata, H1, H2, clustering_algorithm=algorithm)
 
     mapping = _match_results_to_centers(wc, expected["centers"])
-    assert len(mapping) == 6
-
     for water_idx, result_indices in mapping.items():
-        assert result_indices
+        # one water of the built type for each state the site was built with
+        states = expected["pairs"][water_idx]
         expected_type = expected["types"][water_idx]
-        hcw_mode = expected["hcw_modes"][water_idx]
-        for res_idx in result_indices:
-            assert wc.water_type[res_idx] == expected_type
-            h1_vec = wc.waterH1[res_idx] - wc.waterO[res_idx]
-            h2_vec = wc.waterH2[res_idx] - wc.waterO[res_idx]
-            centers = expected["orient_centers"][water_idx]
-            assert _orientation_close(h1_vec, centers)
-            if expected_type == "HCW" and hcw_mode == "random":
-                pass
-            else:
-                assert _orientation_close(h2_vec, centers)
-            if expected_type == "FCW" or (
-                expected_type == "HCW" and hcw_mode != "random"
-            ):
-                assert _angle_near_water(h1_vec, h2_vec)
-
-
-def _angle_deg(vec1, vec2):
-    vec1 = vec1 / np.linalg.norm(vec1)
-    vec2 = vec2 / np.linalg.norm(vec2)
-    dot = float(np.dot(vec1, vec2))
-    dot = max(-1.0, min(1.0, dot))
-    return float(np.rad2deg(np.arccos(dot)))
+        assert [wc.water_type[i] for i in result_indices] == [expected_type] * len(
+            states
+        )
+        found = [
+            _state_of(
+                wc.waterH1[i] - wc.waterO[i], wc.waterH2[i] - wc.waterO[i], states
+            )
+            for i in result_indices
+        ]
+        assert sorted(found) == list(range(len(states)))
 
 
 @pytest.mark.parametrize("dataset_name", sorted(DATASET_CONFIGS.keys()))
-def test_hcw_generation_modes(dataset_name):
-    config = DATASET_CONFIGS[dataset_name]
-    data, expected = generate_dataset(
-        config["seed"], config["layout"], config["hcw_modes"]
-    )
-    per_water = [data[i::N_WATERS] for i in range(N_WATERS)]
-    for idx, wtype in enumerate(expected["types"]):
-        if wtype != "HCW":
-            continue
-        mode = expected["hcw_modes"][idx]
-        water = per_water[idx]
-        Opos = water[:, :3]
-        H1pos = water[:, 3:6]
-        H2pos = water[:, 6:9]
-        h1_dirs = H1pos - Opos
-        h2_dirs = H2pos - Opos
-        h1_dirs /= np.linalg.norm(h1_dirs, axis=1, keepdims=True)
-        h2_dirs /= np.linalg.norm(h2_dirs, axis=1, keepdims=True)
-        angles = np.array(
-            [_angle_deg(h1, h2) for h1, h2 in zip(h1_dirs, h2_dirs, strict=True)]
+def test_sites_are_built_as_described(dataset_name):
+    data, expected = generate_dataset(DATASET_CONFIGS[dataset_name]["seed"])
+    assert expected["types"] == ["FCW", "HCW", "HCW", "WCW", "WCW", "WCW"]
+    for idx, states in enumerate(expected["pairs"]):
+        # rows by snapshot; snapshot s takes state s % len(states)
+        water = data[idx::N_WATERS]
+        assert len(water) == N_SNAPSHOTS
+        npt.assert_allclose(
+            water[:, :3].mean(axis=0), expected["centers"][idx], atol=0.1
         )
-        assert abs(float(np.mean(angles)) - WATER_ANGLE_DEG) < 5.0
-        if mode == "bimodal":
-            centers = expected["orient_centers"][idx][1:]
-            assert len(centers) == 2
-            center_angle = _angle_deg(centers[0], centers[1])
-            assert center_angle >= 60.0
-            counts = [0, 0]
-            for h2 in h2_dirs:
-                d0 = _angle_deg(h2, centers[0])
-                d1 = _angle_deg(h2, centers[1])
-                counts[int(d1 < d0)] += 1
-            assert min(counts) >= int(0.3 * N_SNAPSHOTS)
-        elif mode == "random":
-            h2_mean = np.mean(h2_dirs, axis=0)
-            assert np.linalg.norm(h2_mean) < 0.7
+        for snap, row in enumerate(water):
+            h1, h2 = states[snap % len(states)]
+            assert _angle_deg(h1, h2) == pytest.approx(WATER_ANGLE_DEG)
+            # each hydrogen about 3 degrees from its state's direction
+            assert _angle_deg(row[3:6] - row[:3], h1) < 3.5
+            assert _angle_deg(row[6:9] - row[:3], h2) < 3.5
+        if expected["types"][idx] == "HCW":
+            # the first hydrogen is shared, the second takes 3 states 120 deg apart
+            # around it, so 114 deg from each other
+            assert len(states) == 3
+            assert all(np.array_equal(h1, states[0][0]) for h1, _ in states)
+            for (_, a), (_, b) in itertools.combinations(states, 2):
+                assert _angle_deg(a, b) == pytest.approx(114.0, abs=0.1)
+        elif expected["types"][idx] == "WCW":
+            # no direction shared between the two states, and none of the other
+            # state's at a water angle
+            assert len(states) == 2
+            for a in states[0]:
+                for b in states[1]:
+                    assert abs(_angle_deg(a, b) - WATER_ANGLE_DEG) > 25
         else:
-            msg = f"Unexpected HCW mode: {mode}"
-            raise AssertionError(msg)
+            assert len(states) == 1
 
 
 def _require_gpu():
@@ -1367,20 +1333,21 @@ def test_oxygen_debug_plot_shows_labels_used(agg_pyplot, monkeypatch, plotreach)
     plot = water_clustering._oxygen_clustering_plot
 
     def spy(Odata, clust, *args):
-        plotted.append((clust, plot(Odata, clust, *args)))
-        return plotted[-1][1]
+        plotted.append((Odata, clust, plot(Odata, clust, *args)))
+        return plotted[-1][2]
 
     monkeypatch.setattr(water_clustering, "_oxygen_clustering_plot", spy)
-    # two sites 2 A apart and one far away: xi=0.5 joins the close ones, the
+    # two sites 3 A apart and one far away: xi=0.5 joins the close ones, the
     # xi=0.05 OPTICS is fit with does not
     rng = np.random.default_rng(0)
-    sites = [np.array([x, 0.0, 0.0]) for x in (0, 2, 20)]
+    sites = [np.array([x, 0.0, 0.0]) for x in (0, 3, 20)]
     Odata = np.vstack([rng.normal(scale=0.3, size=(30, 3)) + s for s in sites])
     wc = WaterClustering(30, debugO=1, plotreach=plotreach)
     wc.single_clustering(
         Odata, None, None, "OPTICS", minsamp=30, xi=0.5, whichH=["onlyO"]
     )
-    [(clust, fig)] = plotted
+    # the rows as the run clustered them, sorted
+    [(Odata, clust, fig)] = plotted
     labels = cluster_optics_xi(
         reachability=clust.reachability_,
         predecessor=clust.predecessor_,
@@ -1711,3 +1678,120 @@ def test_rejected_restart_leaves_instance_unchanged(tmp_path, monkeypatch, rejec
         wc.restart_cluster(out, dat)
     _assert_state(wc, before)
     assert [(tmp_path / n).read_bytes() for n in ("results.dat", "data.dat")] == files
+
+
+def _four_sites():
+    """set1 rows of its FCW site, an HCW site and two WCW sites, by snapshot."""
+    rows = np.arange(N_SNAPSHOTS * N_WATERS).reshape(N_SNAPSHOTS, N_WATERS)
+    return [a[rows[:, [0, 1, 3, 4]].ravel()] for a in _load_cluster_dataset("set1")]
+
+
+def _permuted(arrays, seed):
+    perm = np.random.default_rng(seed).permutation(len(arrays[0]))
+    return [None if a is None else a[perm] for a in arrays]
+
+
+def _assert_same_results(wc, reference):
+    # exactly, and in the same order
+    assert wc.water_type == reference.water_type
+    for attr in ("waterO", "waterH1", "waterH2"):
+        assert np.array_equal(getattr(wc, attr), getattr(reference, attr))
+
+
+@pytest.mark.parametrize("onlyO", [False, True])
+@pytest.mark.parametrize("algorithm", ["OPTICS", "HDBSCAN"])
+@pytest.mark.parametrize("method", ["run", *_RUN_METHODS])
+def test_results_do_not_depend_on_row_order(method, algorithm, onlyO):
+    data = _four_sites()
+    if onlyO:
+        data[1:] = [None, None]
+    runs = []
+    for seed in (None, 0, 1):
+        rows = data if seed is None else _permuted(data, seed)
+        given = copy.deepcopy(rows)
+        wc = WaterClustering(
+            30,
+            clustering_algorithm=algorithm,
+            water_types_to_find=["onlyO"] if onlyO else ["FCW", "HCW", "WCW"],
+        )
+        getattr(wc, method)(*rows)
+        # the caller's arrays are left as they were
+        for array, before in zip(rows, given, strict=True):
+            if array is not None:
+                assert np.array_equal(array, before)
+        runs.append(wc)
+    assert set(runs[0].water_type) == ({"O_clust"} if onlyO else {"FCW", "HCW", "WCW"})
+    for wc in runs[1:]:
+        _assert_same_results(wc, runs[0])
+
+
+@pytest.mark.parametrize("algorithm", ["OPTICS", "HDBSCAN"])
+def test_restart_of_permuted_run_matches_unpermuted_run(
+    tmp_path, monkeypatch, algorithm
+):
+    data = _four_sites()
+    reference = WaterClustering(30, clustering_algorithm=algorithm)
+    reference.multi_stage_reclustering(*data)
+    files = []
+    for seed in (None, 0):
+        rows = data if seed is None else _permuted(data, seed)
+        paths = [tmp_path / f"results{seed}.dat", tmp_path / f"data{seed}.dat"]
+        out, dat = map(str, paths)
+        wc = WaterClustering(
+            30, clustering_algorithm=algorithm, output_file=out, restart_data_file=dat
+        )
+        _run_until_first_checkpoint(monkeypatch, wc.multi_stage_reclustering, *rows)
+        checkpoint = [path.read_bytes() for path in paths]
+        restarted = WaterClustering.create_from_files_and_restart(out, dat)
+        _assert_same_results(restarted, reference)
+        files.append((checkpoint, [path.read_bytes() for path in paths]))
+    # both runs leave the same files, when interrupted and when done
+    assert files[0] == files[1]
+
+
+def test_restart_data_file_rows_in_any_order(tmp_path, monkeypatch):
+    data = _four_sites()
+    reference = WaterClustering(30)
+    reference.multi_stage_reclustering(*data)
+    out, dat = _checkpointed_files(tmp_path)
+    wc = WaterClustering(30, output_file=out, restart_data_file=dat)
+    _run_until_first_checkpoint(monkeypatch, wc.multi_stage_reclustering, *data)
+    # earlier versions saved the rows left in the order they were given
+    rows = np.loadtxt(dat)
+    np.savetxt(dat, rows[np.random.default_rng(0).permutation(len(rows))])
+    wc = WaterClustering(30)
+    wc.restart_cluster(out, dat)
+    _assert_same_results(wc, reference)
+
+
+def test_hdbscan_gpu_gets_rows_in_one_order(monkeypatch):
+    fitted = []
+
+    def cuml_stub(*, output_type, **params):
+        # sklearn stands in for cuML, whose min_samples excludes the point itself
+        clust = HDBSCAN(
+            **{**params, "min_samples": params["min_samples"] + 1}, copy=True
+        )
+        fit = clust.fit
+
+        def recording_fit(X):
+            fitted.append(X)
+            return fit(X)
+
+        clust.fit = recording_fit
+        return clust
+
+    monkeypatch.setattr("ConservedWaterSearch.water_clustering.CUML_HDBSCAN", cuml_stub)
+    data = _four_sites()
+    runs = []
+    for rows in (data, _permuted(data, 0)):
+        fitted.clear()
+        wc = WaterClustering(30, clustering_algorithm="HDBSCAN_GPU")
+        wc.single_clustering(*rows)
+        runs.append((list(fitted), wc))
+    (fits, reference), (permuted_fits, wc) = runs
+    assert len(reference.water_type) > 0
+    assert len(fits) == len(permuted_fits) > 0
+    for X, permuted_X in zip(fits, permuted_fits, strict=True):
+        assert np.array_equal(X, permuted_X)
+    _assert_same_results(wc, reference)

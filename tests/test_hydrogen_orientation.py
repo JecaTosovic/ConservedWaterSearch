@@ -14,6 +14,7 @@ from tests.synthetic_cluster_data import (
     WATER_ANGLE_DEG,
     _orthonormal_basis,
     _random_unit,
+    _ring,
 )
 
 make_ho_plots = 0
@@ -148,14 +149,6 @@ def test_plots_without_matplotlib(monkeypatch, plot):
     plot_function = getattr(ConservedWaterSearch.hydrogen_orientation, plot)
     with pytest.raises(ImportError, match="install matplotlib"):
         plot_function(111, np.zeros(2), np.zeros((2, 3)), None)
-
-
-def _ring(rng, centre, n, radius=0.02):
-    """Evenly spaced unit vectors on a small ring around centre."""
-    e1, e2 = _orthonormal_basis(rng, centre)
-    phi = 2 * np.pi * np.arange(n) / n
-    pts = centre + radius * (np.outer(np.cos(phi), e1) + np.outer(np.sin(phi), e2))
-    return pts / np.linalg.norm(pts, axis=1, keepdims=True)
 
 
 def _rotated(rng, centre, angle_deg):
