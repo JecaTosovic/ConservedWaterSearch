@@ -23,6 +23,7 @@ except ImportError:
 import contextlib
 import copy
 import hashlib
+import io
 import numbers
 import os
 import re
@@ -78,20 +79,54 @@ def _writable(file_name):
 
 
 @contextlib.contextmanager
-def _replacing(file_name):
-    """Yield a file name to write; once written, it replaces ``file_name``."""
+def _replacing(*file_names):
+    """Yield file names to write; once all are written, they replace ``file_names``.
+
+    They replace them in the order given, once all are synced and have the
+    modes of the files they replace.
+    """
     # write next to the target and swap, so a failed write keeps the old file;
     # resolve symlinks so the link keeps pointing at the new content
-    file_name = _writable(file_name)
-    tmp_name = f"{file_name}.tmp"
+    file_names = [_writable(file_name) for file_name in file_names]
+    tmp_names = [f"{file_name}.tmp" for file_name in file_names]
     try:
-        yield tmp_name
-        if os.path.exists(file_name):
-            shutil.copymode(file_name, tmp_name)
-        os.replace(tmp_name, file_name)
+        yield tmp_names
+        for file_name, tmp_name in zip(file_names, tmp_names, strict=True):
+            # on disk before the rename, so a power loss leaves one of them whole
+            with open(tmp_name, "a") as f:
+                os.fsync(f)
+            if os.path.exists(file_name):
+                shutil.copymode(file_name, tmp_name)
+        for file_name, tmp_name in zip(file_names, tmp_names, strict=True):
+            os.replace(tmp_name, file_name)
     finally:
-        if os.path.exists(tmp_name):
-            os.remove(tmp_name)
+        for tmp_name in tmp_names:
+            if os.path.exists(tmp_name):
+                os.remove(tmp_name)
+
+
+# first line of a data file: the waters the results file held, where the scan goes
+# on, and a digest of the options and those waters (see restart_cluster)
+_HEADER = re.compile(
+    r"# waters\s+(\d+)\s+(?:next\s+(\S+)\s+(\d+)|finished)(?:\s+digest\s+(\w+))?\s*"
+)
+
+
+def _undigested(file_name):
+    """Whether ``file_name`` is a data file without a digest, of an earlier version."""
+    if not os.path.isfile(file_name):
+        return False
+    with open(file_name, errors="replace") as f:
+        header = _HEADER.fullmatch(f.readline(256))
+    return header is None or header[4] is None
+
+
+def _canonical(token):
+    # an option saved as 120 is read back and saved again as 120.0
+    try:
+        return repr(float(token))
+    except ValueError:
+        return token
 
 
 class WaterClustering:
@@ -281,16 +316,19 @@ class WaterClustering:
                 ``None`` restarting is not possible and no restart file
                 is generated. Both ``restart_data_file`` and
                 ``output_file`` have to be provided for clustering
-                restarting. A run that is not a restart and has an
-                ``output_file`` removes an existing file once its new
-                results are written and before they replace the old ones,
-                so a crash in between leaves no data file rather than one of
-                another run; the new file keeps the old one's mode. Every
-                scan writes the file when it starts, also if it finds no
-                water, after each water found and when it ends. The file
-                starts with a comment line, ``# waters N next TYPE K`` or
-                ``# waters N finished`` (see :py:meth:`restart_cluster`), so
-                it is never empty. Defaults to None.
+                restarting, as two files, neither named as the other with
+                ``.tmp`` appended: each is written under its name with
+                ``.tmp`` appended, then renamed, and such a file left by a
+                run that was killed is written over by the next run saving
+                to the same name. Every scan writes the file when it starts,
+                also if it finds no water, after each water found and when
+                it ends; when it starts, both files are written before
+                either replaces an existing one, which keeps its mode. The
+                file starts with a comment line,
+                ``# waters N next TYPE K digest D`` or
+                ``# waters N finished digest D`` (see
+                :py:meth:`restart_cluster`), so it is never empty. Defaults
+                to None.
             output_file (str | None, optional): If ``None`` results are
                 not saved to a file. If string is provided results
                 (including temporary results) are saved to a file with
@@ -389,12 +427,13 @@ class WaterClustering:
     def _run(self, Odata, H1, H2, **options):
         # options are set only once the data is checked against them, so a
         # rejected call leaves the instance as it was
+        self._check_file_names()
         data = self._check_data(Odata, H1, H2, options)
         for name, value in options.items():
             setattr(self, name, value)
         # a fresh run starts without results; restart_cluster bypasses this
         self._waterO, self._waterH1, self._waterH2, self._water_type = [], [], [], []
-        self._scan_clustering_params(*data, fresh=True)
+        self._scan_clustering_params(*data)
 
     def _run_options(self, clustering_algorithm, whichH, xis):
         # None falls back to what was given to the constructor or read from a file,
@@ -639,7 +678,7 @@ class WaterClustering:
         Args:
             file_name (str): File name to save results to.
         """
-        with _replacing(file_name) as tmp_name:
+        with _replacing(file_name) as (tmp_name,):
             self._write_results(tmp_name)
 
     def _write_results(self, file_name):
@@ -666,22 +705,26 @@ class WaterClustering:
         """Read the options and results and restart the clustering procedure.
 
         The results read are kept and new waters are added to them. The data
-        file starts with a comment line, ``# waters N next TYPE K`` or
-        ``# waters N finished``, so it is never empty: N is the number of
-        waters the results file held when the data file was written, and the
-        scan goes on with water type TYPE at index K of ``min_samples``, or
-        not at all once the run finished. Waters past N, written by a run
-        that stopped before its next checkpoint, are dropped and found again,
-        and a results file with fewer than N waters is rejected. So after a
-        crash at any moment, a restart goes on from the last complete
-        checkpoint and ends with the waters of an uninterrupted run, none
-        lost or repeated. Data files of earlier versions have no such line:
-        every water read is kept and the scan starts over. If
-        ``output_file`` or ``restart_data_file`` is set, it is overwritten
-        with all results or the remaining data as clustering proceeds. The
-        options read become the values the run methods use for arguments
-        left as ``None``. If the files are rejected, the instance is left
-        unchanged.
+        file starts with a comment line, ``# waters N next TYPE K digest D``
+        or ``# waters N finished digest D``, so it is never empty: N is the
+        number of waters the results file held when the data file was
+        written, the scan goes on with water type TYPE at index K of
+        ``min_samples``, or not at all once the run finished, and D is a
+        digest of the options and those N waters. Waters past N, written by a
+        run that stopped before its next checkpoint, are dropped and found
+        again. A results file with fewer than N waters, or whose options and
+        first N waters do not give D, is rejected: the files are not of one
+        run. So after a crash at any moment, a restart goes on from the last
+        complete checkpoint and ends with the waters of an uninterrupted run,
+        none lost or repeated. Data files of earlier versions have no digest,
+        and then only N is checked, or no such line: every water read is
+        kept and the scan starts over. If ``output_file`` or
+        ``restart_data_file`` is set, it is overwritten with all results or
+        the remaining data as clustering proceeds; ``restart_data_file``
+        without ``output_file`` is refused, as no results file would hold the
+        waters its data file counts. The options read become the values the
+        run methods use for arguments left as ``None``. If the files are
+        rejected, the instance is left unchanged.
 
         Args:
             partial_data_file (str): File name of the file containing
@@ -690,18 +733,25 @@ class WaterClustering:
             partial_results_file (str): File name containing partial
                 results with determined water coordinates.
         """
+        if self.restart_data_file is not None and self.output_file is None:
+            msg = (
+                "restart_data_file is set without output_file: a restart that saves"
+                " a data file needs the results file it is saved with"
+            )
+            raise ValueError(msg)
+        self._check_file_names()
         if os.path.isfile(partial_data_file):
             with open(partial_data_file) as f:
                 first = f.readline()
-            # the waters the results file held at this checkpoint and where the
-            # scan goes on; files of earlier versions keep every water and start over
-            header = re.fullmatch(
-                r"# waters\s+(\d+)\s+(?:next\s+(\S+)\s+(\d+)|finished)\s*", first
-            )
+            # the waters the results file held at this checkpoint, where the scan
+            # goes on and their digest; files of earlier versions have no digest,
+            # or no header: they keep every water and start over
+            header = _HEADER.fullmatch(first)
             if header is None and first.startswith("# waters"):
                 msg = (
                     f"{partial_data_file} starts with {first.strip()!r}, not"
-                    " '# waters N next TYPE K' or '# waters N finished'"
+                    " '# waters N next TYPE K digest D' or"
+                    " '# waters N finished digest D'"
                 )
                 raise ValueError(msg)
             n_saved = None if header is None else int(header[1])
@@ -750,17 +800,24 @@ class WaterClustering:
                         )
                         raise ValueError(msg)
                     start = (types.index(header[2]), int(header[3]))
+                # waters written after the checkpoint have their rows still in the
+                # data, so they are found again
+                self._water_type, self._waterO, self._waterH1, self._waterH2 = (
+                    r[:n_saved] for r in results
+                )
+                if "onlyO" in self.water_types_to_find:
+                    # onlyO waters have no hydrogens, as in a fresh run
+                    self._waterH1, self._waterH2 = [], []
+                if header is not None and header[4] not in (None, self._digest()):
+                    msg = (
+                        f"{partial_data_file} was saved with other options or"
+                        f" waters than the first {n_saved} in"
+                        f" {partial_results_file}: the files are not of one run"
+                    )
+                    raise ValueError(msg)
             except BaseException:
                 vars(self).update(previous)
                 raise
-            # waters written after the checkpoint have their rows still in the
-            # data, so they are found again
-            self._water_type, self._waterO, self._waterH1, self._waterH2 = (
-                r[:n_saved] for r in results
-            )
-            if "onlyO" in self.water_types_to_find:
-                # onlyO waters have no hydrogens, as in a fresh run
-                self._waterH1, self._waterH2 = [], []
         else:
             msg = "partial results file not found"
             raise FileNotFoundError(msg)
@@ -1078,35 +1135,15 @@ class WaterClustering:
                 )
         return water_clusters
 
-    def _scan_clustering_params(
-        self, Odata, H1=None, H2=None, start=(0, 0), fresh=False
-    ):
+    def _scan_clustering_params(self, Odata, H1=None, H2=None, start=(0, 0)):
         """Scan for waters from ``start``, indices into the water types and grid.
 
         A checkpoint records where an uninterrupted run goes on from, so a
-        restart from it resumes there and ends as that run would. ``fresh``
-        is a run that is not a restart.
+        restart from it resumes there and ends as that run would.
         """
-        mode = None
-        if self.output_file is not None:
-            # rewrites the options and re-appends waters loaded by a restart
-            with _replacing(self.output_file) as tmp_name:
-                self._write_results(tmp_name)
-                if fresh and self.restart_data_file is not None:
-                    # an earlier run's data file goes once these results are
-                    # written, before they replace the old ones: a run failing
-                    # until then changes nothing, and a crash until the first
-                    # checkpoint leaves no data file rather than one of another run
-                    data_file = _writable(self.restart_data_file)
-                    if os.path.exists(data_file):
-                        mode = os.stat(data_file).st_mode
-                        os.remove(data_file)
-        # the first checkpoint, after the results file as every one
-        if self.restart_data_file is not None:
-            self._save_intermediate_data(Odata, H1, H2, start)
-            if mode is not None:
-                # as a file replaced keeps its mode
-                os.chmod(os.path.realpath(self.restart_data_file), mode)
+        # the first checkpoint also rewrites the options and re-appends waters
+        # loaded by a restart
+        self._save_intermediate_data(Odata, H1, H2, start, True)
         # digests of (orientations, water types) whose analysis found no water;
         # options can change between scans, so each scan starts empty
         self._failed_analyses: set[tuple[bytes, tuple]] = set()
@@ -1445,7 +1482,12 @@ class WaterClustering:
         """
         if fname is None:
             fname = self.output_file
-        with open(fname, "w") as f:
+        # or a text stream, which the checkpoint digest is taken from
+        with (
+            contextlib.nullcontext(fname)
+            if isinstance(fname, io.TextIOBase)
+            else open(fname, "w")
+        ) as f:
             print(self.nsnaps, file=f)
             print(self.clustering_algorithm, file=f)
             print(*self.water_types_to_find, file=f)
@@ -1700,19 +1742,62 @@ class WaterClustering:
         # -0.0 as 0.0, so + 0.0 makes them one, whichever order they were given in
         return [None if a is None else a[order] + 0.0 for a in data]
 
-    def _save_intermediate_data(self, Oxygen, H1, H2, position) -> None:
+    def _save_intermediate_data(self, Oxygen, H1, H2, position, results=False):
+        """Save the rows left, and with ``results`` the results file too.
+
+        Both files are written before either replaces its earlier one.
+        """
+        files = {}
+        if results and self.output_file is not None:
+            files[self.output_file] = self._write_results
         if self.restart_data_file is not None:
             if H1 is not None and H2 is not None:
                 data = np.c_[Oxygen, H1, H2]
             else:
                 data = np.c_[Oxygen]
             # the waters the results file holds now, as a restart drops any written
-            # after this, and where the scan goes on, past the last type when done
+            # after this, where the scan goes on, past the last type when done, and
+            # what a restart must read from the results file
             types = self._scan_types()
             w, k = position
             scan = f"next {types[w]} {k}" if w < len(types) else "finished"
-            with _replacing(self.restart_data_file) as tmp_name:
-                np.savetxt(tmp_name, data, header=f"waters {len(self._waterO)} {scan}")
+            header = f"waters {len(self._waterO)} {scan} digest {self._digest()}"
+            files[self.restart_data_file] = lambda name: np.savetxt(
+                name, data, header=header
+            )
+        # the results first, so failing to rename them keeps both earlier files,
+        # unless the earlier data file has no digest: it would take the new
+        # results as its own
+        names = list(files)
+        if len(names) == 2 and _undigested(self.restart_data_file):
+            names.reverse()
+        with _replacing(*names) as tmp_names:
+            for name, tmp_name in zip(names, tmp_names, strict=True):
+                files[name](tmp_name)
+
+    def _digest(self):
+        """Digest of the options and waters, as the results file holds them."""
+        text = io.StringIO()
+        self._save_clustering_options(text)
+        for i, water_type in enumerate(self._water_type):
+            hydrogens = (self._waterH1[i], self._waterH2[i]) if self._waterH1 else ()
+            print(water_type, *np.concatenate([self._waterO[i], *hydrogens]), file=text)
+        lines = [map(_canonical, line.split()) for line in text.getvalue().splitlines()]
+        canonical = "\n".join(" ".join(line) for line in lines)
+        return hashlib.sha256(canonical.encode()).hexdigest()[:16]
+
+    def _check_file_names(self):
+        # each file is written under its name with .tmp appended, then renamed
+        if self.output_file is None or self.restart_data_file is None:
+            return
+        out, dat = map(os.path.realpath, (self.output_file, self.restart_data_file))
+        if dat in (out, f"{out}.tmp") or out == f"{dat}.tmp":
+            msg = (
+                f"output_file {self.output_file!r} and restart_data_file"
+                f" {self.restart_data_file!r} must be two files, neither named as"
+                " the other with .tmp appended"
+            )
+            raise ValueError(msg)
 
     def _scan_types(self):
         # fixed ranking whatever the user's order: a site that is FCW must not be
