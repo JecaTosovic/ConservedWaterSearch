@@ -2594,19 +2594,34 @@ def test_restart_from_data_file_without_digest(tmp_path, monkeypatch):
     _assert_same_results(restarted, reference)
 
 
-def test_restart_saving_a_data_file_without_results_file_is_refused(
-    tmp_path, monkeypatch
-):
+def test_data_file_saved_without_results_file(tmp_path, monkeypatch):
+    # it counts the waters found, which only save_results writes to a results file
+    data = _four_sites()
+    reference = WaterClustering(30)
+    reference.multi_stage_reclustering(*data)
     out, dat = _checkpointed_files(tmp_path)
+    other, saved = str(tmp_path / "other.dat"), str(tmp_path / "saved.dat")
+    wc = WaterClustering(30, restart_data_file=other)
+    wc.multi_stage_reclustering(*data)
+    wc.save_results(saved)
+    restarted = WaterClustering.create_from_files_and_restart(saved, other)
+    _assert_same_results(restarted, reference)
+    # a restart saving its data file only: to another file, as a run does
     wc = WaterClustering(30, output_file=out, restart_data_file=dat)
-    _run_until_first_checkpoint(
-        monkeypatch, wc.multi_stage_reclustering, *_four_sites()
-    )
+    _run_until_first_checkpoint(monkeypatch, wc.multi_stage_reclustering, *data)
     files = {name: Path(name).read_bytes() for name in (out, dat)}
-    # its data file would count waters that no results file holds
+    wc = WaterClustering(30, restart_data_file=other)
+    wc.restart_cluster(out, dat)
+    _assert_same_results(wc, reference)
+    with pytest.raises(ValueError, match="fewer than the 8"):
+        WaterClustering.create_from_files_and_restart(out, other)
+    wc.save_results(saved)
+    restarted = WaterClustering.create_from_files_and_restart(saved, other)
+    _assert_same_results(restarted, reference)
+    # but not to the data file it reads, which would then match no results file
     wc = WaterClustering(30, restart_data_file=dat)
     before = _state(wc)
-    with pytest.raises(ValueError, match="restart_data_file is set without output"):
+    with pytest.raises(ValueError, match="is the data file this restart reads"):
         wc.restart_cluster(out, dat)
     _assert_state(wc, before)
     assert {name: Path(name).read_bytes() for name in files} == files
