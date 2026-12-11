@@ -811,13 +811,16 @@ def test_states_in_a_row_do_not_depend_on_the_biggest(sizes):
     states = [_disc(_along(14 * k), m, 2.0) for k, m in enumerate(sizes)]
     waters = _waters_of(states)
     assert sorted(round(_angle(w, B_DIR) / 14) for w in waters) == [0, 1, 2]
+    # the one more molecules have first
+    assert round(_angle(waters[0], B_DIR) / 14) == sizes.index(30)
 
 
-@pytest.mark.parametrize(("apart_sd", "n_waters"), [(2, 1), (3, 1), (4.5, 2)])
+@pytest.mark.parametrize(("apart_sd", "n_waters"), [(2, 1), (3.5, 1), (4, 2)])
 def test_one_or_two_peaks_of_two_equal_states(apart_sd, n_waters):
     # two equal states of 50 scattered 3 deg: their density has a dip from 2
-    # standard deviations apart, deeper than the noise of the counts from 3.9;
-    # before that one water at the mean of both
+    # standard deviations apart, deeper than the noise of the counts from 3.9
+    # (3.2 with half the margin, 4.2 with half or twice the bandwidth); before
+    # that one water at the mean of both
     waters = _waters_of(
         [_disc(B_DIR, 50, 3.0), _disc(_along(3.0 * apart_sd), 50, 3.0)],
     )
@@ -838,6 +841,34 @@ def test_a_state_between_two_goes_with_the_nearer():
     assert sorted(_angle(w, B_DIR) for w in waters) == pytest.approx(
         [10 * 6.0 / 40, 18.0], abs=0.5
     )
+
+
+def test_directions_less_than_5_degrees_apart_are_one_water():
+    # two states of 30 scattered 0.5 deg, 4 deg apart: two peaks, but closer than
+    # any two hydrogen directions a site can tell apart
+    assert len(_waters_of([_disc(B_DIR, 30, 0.5), _disc(_along(4), 30, 0.5)])) == 1
+    # two sets of identical orientations 10 deg apart are two
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert (
+            len(_waters_of([np.tile(B_DIR, (5, 1)), np.tile(_along(10), (5, 1))])) == 2
+        )
+
+
+def test_water_more_molecules_have_comes_first():
+    # clusters 0, 1 hold both hydrogens of 10 molecules, 2 and 3 of 5 and more
+    # orientations (15 each): the water of 0 and 1 is first
+    x, y, z = np.eye(3)
+    dirs = [x, _turned(x, z, WATER_ANGLE_DEG), -x, _turned(-x, z, WATER_ANGLE_DEG)]
+    first = [0] * 10 + [2] * 5 + [2] * 5 + [3] * 5
+    second = [1] * 10 + [3] * 5 + [2] * 5 + [3] * 5
+    labels = np.array(first + second)
+    rng = np.random.default_rng(0)
+    orientations = np.vstack([_ring(rng, dirs[k], 1, 0.01)[0] for k in labels])
+    molecules = (np.arange(25), np.arange(25, 50))
+    distinct = ConservedWaterSearch.hydrogen_orientation.__dict__["__distinct_waters"]
+    waters = distinct(orientations, labels, [[2, 3], [0, 1]], molecules, 22.5)
+    assert [list(map(sorted, w)) for w in waters] == [[[0], [1]], [[2], [3]]]
 
 
 def test_pieces_of_a_tight_ring_are_one_water():
@@ -908,8 +939,8 @@ def test_wcw_does_not_report_cluster_counted_only_in_a_triplet():
 def test_hcw_found_at_30_molecules():
     # HCW sites of 30 molecules, the other hydrogen in two directions, scattered
     # 5 deg: OPTICS splits the shared hydrogen into clusters and noise, which the
-    # HCW check takes whole; HCW in 24 of 24 here (18 to 24 for other seeds), 5
-    # when only one cluster with noise is taken whole, 0 when none
+    # HCW check takes whole; HCW in 24 of 24 here (18 to 24 for other seeds), 6
+    # when only one cluster with noise or another cluster is taken whole
     found = 0
     for seed in range(24):
         dirs, _ = _site(np.random.default_rng([31, 2, 30, seed]), "HCW", 2, 30, 5.0)
@@ -949,7 +980,7 @@ def test_close_directions_are_not_one_hcw_cluster():
     # two states, 21 and 9 of 30 molecules scattered 8 deg, H1 of one 18 or 25 deg
     # from H2 of the other: a cluster is not grown over another direction (more
     # than half the HCW cutoff from their mean direction); HCW in 1 of 24 here (2
-    # to 5 for other seeds), 11 when allowed up to the full cutoff
+    # to 5 for other seeds), 8 when allowed up to the full cutoff
     found = 0
     for sep in (18, 25):
         for seed in range(12):
@@ -966,4 +997,4 @@ def test_close_directions_are_not_one_hcw_cluster():
                 )
             )
             found += [r[2] for r in res[:1]] == ["HCW"]
-    assert found <= 8
+    assert found <= 6
