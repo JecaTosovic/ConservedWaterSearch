@@ -256,10 +256,10 @@ class WaterClustering:
                 direction of the main hydrogen orientation cluster allowed
                 for HCW; also the largest spread (rms angle to their mean
                 direction) up to which a cluster is grown, and the angle
-                within which two HCW waters are one. Defaults to 17.
+                within which two HCW waters can be one state. Defaults to 17.
             WCW_angstd_cutoff (float, optional): Maximum standard deviation
                 cutoff for WCW angles to be considered correct water angles;
-                also the angle within which two WCW waters are one.
+                also the angle within which two WCW waters can be one state.
                 Defaults to 22.5.
             weakly_explained (float, optional): percentage of explained
                 hydrogen orientations for water to be considered WCW.

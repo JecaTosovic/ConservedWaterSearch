@@ -622,40 +622,147 @@ def test_waters_reported_once():
         np.loadtxt("tests/data/circ_sample_HCW2.dat")
     )
     assert [r[2] for r in res] == ["HCW"]
-    # of two waters pointing the same way, the one more molecules have is kept:
-    # cluster 0 holds H1 of 10 molecules, 1 (3 deg off) of 4, 2 their H2s
-    distinct = ConservedWaterSearch.hydrogen_orientation.__dict__["__distinct_waters"]
-    a = np.array([1.0, 0, 0])
-    orientations = np.vstack(
-        [[a] * 10, [_turned(a, np.array([0, 0, 1.0]), 3)] * 4, [[0, 1.0, 0]] * 14]
+
+
+def _disc(centre, n, sd_deg):
+    """N unit vectors about centre, gaussian (sd_deg per axis) at fixed quantiles."""
+    e1, e2 = _orthonormal_basis(np.random.default_rng(0), centre)
+    k = np.arange(n)
+    r = np.deg2rad(sd_deg) * np.sqrt(-2 * np.log(1 - (k + 0.5) / n))
+    phi = k * np.pi * (3 - np.sqrt(5))
+    pts = centre + np.tan(r)[:, None] * (
+        np.outer(np.cos(phi), e1) + np.outer(np.sin(phi), e2)
     )
-    labels = np.array([0] * 10 + [1] * 4 + [2] * 14)
-    molecules = (np.arange(14), np.arange(14, 28))
-    assert distinct(orientations, labels, [[1, 2], [0, 2]], molecules, 22.5) == [[0, 2]]
+    return pts / np.linalg.norm(pts, axis=1, keepdims=True)
+
+
+A_DIR = np.array([1.0, 0, 0])
+B_DIR = _turned(A_DIR, np.array([0, 0, 1.0]), WATER_ANGLE_DEG)
+
+
+def _waters_of(clusters, pairs=None, max_angle=17.0):
+    """Second directions of the waters of a tight cluster 0 at A_DIR.
+
+    Each of the given clusters 1, 2, ... of the other hydrogen is a water with 0.
+    """
+    ho = ConservedWaterSearch.hydrogen_orientation
+    n = sum(len(c) for c in clusters)
+    orientations = np.vstack([_disc(A_DIR, n, 1.0), *clusters])
+    labels = np.repeat(np.arange(len(clusters) + 1), [n] + [len(c) for c in clusters])
+    if pairs is None:
+        pairs = [[0, k] for k in range(1, len(clusters) + 1)]
+    waters = ho.__dict__["__distinct_waters"](
+        orientations, labels, pairs, None, max_angle
+    )
+    pair = ho.__dict__["__return_normalized_orientation_pair"]
+    return [pair(orientations, labels, *w, "HCW")[1] for w in waters]
+
+
+def _along(angle_deg):
+    """B_DIR turned by angle_deg on the cone of A_DIR."""
+    return _turned(B_DIR, A_DIR, angle_deg)
+
+
+def test_one_wide_state_is_one_water_at_its_mean():
+    # one state scattered 10 deg, cut in two halves whose means are 16 deg apart,
+    # 20 and 11 orientations: one peak, so one water at the mean of both
+    state = _disc(B_DIR, 31, 10.0)
+    side = (state - B_DIR) @ np.cross(B_DIR, [0, 0, 1.0]) > -0.05
+    assert 15 < _angle(state[side].mean(0), state[~side].mean(0)) < 17
+    assert min(_angle(state[s].mean(0), state.mean(0)) for s in (side, ~side)) > 4
+    (water,) = _waters_of([state[side], state[~side]])
+    assert _angle(water, state.mean(0)) < 1e-6
+
+
+@pytest.mark.parametrize("apart", [8, 16])
+def test_two_states_are_two_waters(apart):
+    # two states scattered 2 deg, 8 or 16 deg apart (within the HCW cutoff):
+    # two peaks, two waters, each at its own mean
+    waters = _waters_of([_disc(B_DIR, 30, 2.0), _disc(_along(apart), 30, 2.0)])
+    assert len(waters) == 2
+    assert (
+        sorted(min(_angle(w, d) for w in waters) for d in (B_DIR, _along(apart)))[-1]
+        < 0.5
+    )
+
+
+@pytest.mark.parametrize("sizes", [(10, 20, 10), (20, 10, 10), (10, 10, 20)])
+def test_states_in_a_row_do_not_depend_on_the_biggest(sizes):
+    # three states scattered 2 deg, 14 deg apart one after the other: three
+    # waters whichever state has the most molecules
+    states = [_disc(_along(14 * k), m, 2.0) for k, m in enumerate(sizes)]
+    waters = _waters_of(states)
+    assert sorted(round(_angle(w, B_DIR) / 14) for w in waters) == [0, 1, 2]
+
+
+@pytest.mark.parametrize(("apart_sd", "n_waters"), [(2, 1), (3, 2)])
+def test_one_or_two_peaks_of_two_equal_states(apart_sd, n_waters):
+    # two equal states scattered 6 deg: their orientations form one peak up to
+    # about 2.4 standard deviations apart (a dip from 2), one water at the mean
+    # of both; then two peaks, two waters
+    waters = _waters_of(
+        [_disc(B_DIR, 50, 6.0), _disc(_along(6.0 * apart_sd), 50, 6.0)],
+    )
+    assert len(waters) == n_waters
+    if n_waters == 1:
+        assert _angle(waters[0], _along(3.0 * apart_sd)) < 1
+
+
+def test_a_state_between_two_goes_with_the_nearer():
+    # 30 molecules at 0, 10 at 1.8 sd and 30 at 4 sd (sd 4): the small state is
+    # one peak with each big one, but the three are two peaks; it goes with the
+    # nearer big state
+    sizes, at = (30, 10, 30), (0.0, 7.2, 16.0)
+    waters = _waters_of(
+        [_disc(_along(t), m, 4.0) for t, m in zip(at, sizes, strict=True)]
+    )
+    assert len(waters) == 2
+    assert sorted(_angle(w, B_DIR) for w in waters) == pytest.approx(
+        [10 * 7.2 / 40, 16.0], abs=0.5
+    )
+
+
+def test_pieces_of_a_tight_ring_are_one_water():
+    # 20 orientations on a ring 2.5 deg around B_DIR, cut in halves 3.2 deg apart:
+    # along the line through their means a ring has two peaks, but directions
+    # less than 5 deg apart are one water
+    ring = _ring(np.random.default_rng(0), B_DIR, 20, np.tan(np.deg2rad(2.5)))
+    half = np.arange(20) < 10
+    assert 3 < _angle(ring[half].mean(0), ring[~half].mean(0)) < 5
+    (water,) = _waters_of([ring[half], ring[~half]])
+    assert _angle(water, B_DIR) < 0.1
+
+
+def test_wcw_waters_of_one_state_either_way_round():
+    # each hydrogen of one state cut in halves 1, 3 and 2, 4, paired 1-2 and 4-3
+    ho = ConservedWaterSearch.hydrogen_orientation
+    h1, h2 = _disc(A_DIR, 40, 10.0), _disc(B_DIR, 40, 10.0)
+    side = np.arange(40) % 2 == 0
+    orientations = np.vstack([h1[side], h2[side], h1[~side], h2[~side]])
+    labels = np.repeat([1, 2, 3, 4], 20)
+    waters = ho.__dict__["__distinct_waters"](
+        orientations, labels, [[1, 2], [4, 3]], None, 22.5
+    )
+    assert [sorted(map(sorted, w)) for w in waters] == [[[1, 3], [2, 4]]]
 
 
 def test_wcw_partner_tie_broken_by_the_water_angle():
-    # a holds the other hydrogen of 6 molecules with b and of 6 with c, b and c
-    # that of 20 with d and e: a's water is with b, nearer the water angle than c
-    # (104.5 against 112.5 deg); rings, so the clusters do not depend on a seed
+    # a holds the other hydrogen of 6 molecules with b and of 6 with c: a's
+    # partner is b, nearer the water angle than c (104.5 against 112.5 deg)
     x, _, a = np.eye(3)
     b = _turned(a, x, WATER_ANGLE_DEG)
     c = _turned(a, x, -112.5)
-    d = _turned(_turned(b, np.cross(b, x), WATER_ANGLE_DEG), b, 255)
-    e = _turned(_turned(c, np.cross(c, x), WATER_ANGLE_DEG), c, 105)
-    names = {"a": a, "b": b, "c": c, "d": d, "e": e}
     rng = np.random.default_rng(0)
-    molecules = [("a", "b", 6), ("a", "c", 6), ("b", "d", 20), ("c", "e", 20)]
-    h1, h2 = (
-        np.vstack([_ring(rng, names[m[k]], m[2]) for m in molecules]) for k in (0, 1)
-    )
-    find = ConservedWaterSearch.hydrogen_orientation.find_weakly_conserved_orientations
-    pairs = [
-        _pair_names(find(_molecules_in_order(h1, h2, seed), xi=0.05), names)
-        for seed in range(30)
-    ]
-    # OPTICS may leave a few orientations of a as noise, which changes the counts
-    assert pairs.count(["ab", "bd", "ce"]) >= 28
+    orientations = np.vstack([_ring(rng, d, 12) for d in (a, b, c)])
+    labels = np.repeat([0, 1, 2], 12)
+    molecules = (np.arange(12), np.arange(12, 24))
+    best = ConservedWaterSearch.hydrogen_orientation.__dict__["__best_partner"]
+    assert best(orientations, labels, 0, np.arange(3), 15, 22.5, molecules) == 1
+    # more molecules shared win over the angle
+    molecules = (np.arange(12), np.r_[12:18, 24:30])
+    assert best(orientations, labels, 0, np.arange(3), 15, 22.5, molecules) == 1
+    molecules = (np.arange(12), np.r_[12:17, 24:31])
+    assert best(orientations, labels, 0, np.arange(3), 15, 22.5, molecules) == 2
 
 
 def test_wcw_angle_spread_defaults():

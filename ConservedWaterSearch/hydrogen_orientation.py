@@ -91,10 +91,10 @@ def hydrogen_orientation_analysis(
             direction of the main hydrogen orientation cluster allowed
             for HCW; also the largest spread (rms angle to their mean
             direction) up to which a cluster is grown, and the angle within
-            which two HCW waters are one. Defaults to 17.
+            which two HCW waters can be one state. Defaults to 17.
         WCW_angstd_cutoff (float, optional): Maximum standard deviation
             cutoff for WCW angles to be considered correct water angles;
-            also the angle within which two WCW waters are one.
+            also the angle within which two WCW waters can be one state.
             Defaults to 22.5.
         weakly_explained (float, optional): percentage of explained
             hydrogen orientations for water to be considered WCW.
@@ -434,9 +434,10 @@ def find_half_conserved_orientations(
     and if spread of orientations is sufficiently low. A cluster OPTICS
     labels only in part, the rest as noise or as further clusters, is taken
     whole, as long as its orientations stay within angstd_cutoff (rms angle)
-    of their mean direction. A water whose two directions are both within
-    angstd_cutoff of those of another is reported once, the one more
-    molecules have.
+    of their mean direction. Waters whose other hydrogen's orientations form
+    one peak are one state, reported once at the mean of all of them; two
+    peaks with a dip between them are two waters (for waters up to
+    angstd_cutoff apart, see :py:func:`find_weakly_conserved_orientations`).
 
     Args:
         orientations (np.ndarray): array of hydrogen
@@ -460,7 +461,7 @@ def find_half_conserved_orientations(
             deg) of the angles of all other orientations to the mean
             direction of the main hydrogen orientation cluster allowed
             for HCW; also the largest spread up to which a cluster is
-            grown, and the angle within which two waters are one.
+            grown, and the angle within which two waters can be one state.
             Defaults to 17.
         xi (float, optional): Xi value for OPTICS clustering for HCW. Don't
             touch this unless you know what you are doing.
@@ -613,10 +614,16 @@ def find_weakly_conserved_orientations(
     :py:class:`ConservedWaterSearch.water_clustering.WaterClustering` passes
     them), whichever has the median angle of its pairs of rows nearer
     104.5, if within angdiff_cutoff; without such a layout the partner is
-    the one closest to the water angle. A water whose two directions are
-    both within angstd_cutoff of those of another is reported once, the
-    one more molecules have. Nothing is found when no pair of clusters can
-    be reported.
+    the one closest to the water angle. Two waters whose directions are
+    within angstd_cutoff of each other are one state when, for each
+    hydrogen, their orientations form one peak: along the line through the
+    two mean directions, their density at the midpoint is no lower than at
+    either mean (mean directions less than 5 degrees apart are always one).
+    One state is reported once, at the mean of all its orientations; the
+    closest two waters are merged first, then again, until no two are one
+    state. Two equal gaussian peaks are told apart from about 2.4 to 2.7
+    standard deviations, the more orientations the closer. Nothing is found
+    when no pair of clusters can be reported.
 
     Args:
         orientations (np.ndarray): array of hydrogen
@@ -650,7 +657,7 @@ def find_weakly_conserved_orientations(
             molecules for a row layout to be used. Defaults to 15.
         angstd_cutoff (float, optional): Maximum standard deviation
             cutoff for WCW angles to be considered correct water angles;
-            also the angle within which two waters are one.
+            also the angle within which two waters can be one state.
             Defaults to 22.5.
         xi (float, optional): Xi value for OPTICS clustering for WCW. Don't
             touch this unless you know what you are doing.
@@ -1109,16 +1116,17 @@ def __molecule_rows(orientations: np.ndarray, max_dev: float) -> tuple | None:
 
 
 def __shared(labels: np.ndarray, molecules: tuple | None, i: int, j: int) -> int:
-    """Molecules with one hydrogen in cluster i and the other in j, 0 without molecules.
+    """Molecules with one hydrogen in i and the other in j, 0 without molecules.
 
-    Not ment for general usage.
+    i and j are a cluster or a list of clusters. Not ment for general usage.
 
     """
     if molecules is None:
         return 0
     first, second = labels[molecules[0]], labels[molecules[1]]
     return np.count_nonzero(
-        ((first == i) & (second == j)) | ((first == j) & (second == i))
+        (np.isin(first, i) & np.isin(second, j))
+        | (np.isin(first, j) & np.isin(second, i))
     )
 
 
@@ -1166,32 +1174,73 @@ def __distinct_waters(
     molecules: tuple | None,
     max_angle: float,
 ) -> list:
-    """Pairs of clusters, leaving out a water that is already reported.
+    """Waters of pairs of clusters, the waters of one state merged into one.
 
-    Two waters whose mean directions are both within max_angle of each other
-    (either way round) are one water: the one more molecules have is kept
-    (without molecules, the one whose smaller cluster is bigger). Not ment for
-    general usage.
+    Two waters whose directions are within max_angle of each other (either
+    way round) are one state when, for each hydrogen, their orientations form
+    one peak. The closest two such waters are merged first, then again among
+    what is left, until no two are one state. Each water is the clusters of
+    its two hydrogens, reported at the mean of all their orientations; the one
+    more molecules have comes first (without molecules, the one whose smaller
+    set of clusters is bigger). Not ment for general usage.
 
     """
-    cos = np.cos(np.deg2rad(max_angle))
-    unit = {
-        k: __unit(np.mean(orientations[labels == k], axis=0)) for k in np.unique(pairs)
-    }
 
-    def support(pair):
-        sizes = [np.count_nonzero(labels == k) for k in pair]
-        return (-__shared(labels, molecules, *pair), -min(sizes), -sum(sizes))
+    def members(k):
+        return orientations[np.isin(labels, k)]
 
-    kept = []
-    for i, j in sorted(pairs, key=support):
-        if not any(
-            min(unit[i] @ unit[k], unit[j] @ unit[m]) > cos
-            or min(unit[i] @ unit[m], unit[j] @ unit[k]) > cos
-            for k, m in kept
-        ):
-            kept.append([i, j])
-    return kept
+    waters = [([i], [j]) for i, j in pairs]
+    while True:
+        merge = []
+        for a in range(len(waters)):
+            for b in range(a + 1, len(waters)):
+                for other in (waters[b], waters[b][::-1]):
+                    sides = [
+                        (members(p), members(q))
+                        for p, q in zip(waters[a], other, strict=True)
+                    ]
+                    apart = max(
+                        __angles_to_mean_direction(x.mean(0), y, True) for x, y in sides
+                    )
+                    if apart <= max_angle and all(__one_peak(x, y) for x, y in sides):
+                        merge.append((apart, a, b, other))
+        if not merge:
+            break
+        _, a, b, other = min(merge, key=lambda m: m[0])
+        waters[a] = tuple(
+            p + [k for k in q if k not in p]
+            for p, q in zip(waters[a], other, strict=True)
+        )
+        del waters[b]
+
+    def support(water):
+        sizes = [np.count_nonzero(np.isin(labels, k)) for k in water]
+        return (-__shared(labels, molecules, *water), -min(sizes), -sum(sizes))
+
+    return sorted(waters, key=support)
+
+
+def __one_peak(x: np.ndarray, y: np.ndarray) -> bool:
+    """Whether the orientations x and y form one peak rather than two.
+
+    Two peaks have a lower density at the midpoint of the mean directions than
+    at either of them, along the line through them: a gaussian kernel density
+    of all the orientations, bandwidth by Silverman's rule of thumb. Two equal
+    gaussian peaks (a dip from 2 standard deviations apart) are two from 2.7
+    standard deviations apart with 100 orientations, 2.4 with 600. Mean
+    directions less than 5 degrees apart are one peak whatever the shape.
+    Not ment for general usage.
+
+    """
+    x, y = __unit(x), __unit(y)
+    mx, my = x.mean(0), y.mean(0)
+    if __angles_to_mean_direction(mx, y, True) < 5:
+        return True
+    axis = my - mx
+    t = (np.vstack([x, y]) - mx) @ axis / (axis @ axis)
+    h = 1.06 * t.std() * len(t) ** -0.2
+    density = [np.sum(np.exp(-0.5 * ((t - c) / h) ** 2)) for c in (0, 0.5, 1)]
+    return density[1] >= min(density[0], density[2])
 
 
 def __angles_to_mean_direction(
@@ -1225,8 +1274,8 @@ def __return_normalized_orientation_pair(
     Not ment for general usage.
 
     """
-    v1 = np.mean(orientations[labels == i], axis=0)
-    v2 = np.mean(orientations[labels == j], axis=0)
+    v1 = np.mean(orientations[np.isin(labels, i)], axis=0)
+    v2 = np.mean(orientations[np.isin(labels, j)], axis=0)
     return [
         v1 / np.linalg.norm(v1) * np.linalg.norm(orientations[0]),
         v2 / np.linalg.norm(v2) * np.linalg.norm(orientations[0]),
