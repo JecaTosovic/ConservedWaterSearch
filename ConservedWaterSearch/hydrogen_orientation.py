@@ -618,13 +618,14 @@ def find_weakly_conserved_orientations(
     whose directions are within angstd_cutoff of each other are one state
     when, for each hydrogen, their orientations form one peak: along the
     line through the two mean directions, their density at the midpoint is
-    no lower than at either mean (mean directions less than 5 degrees apart
-    are always one).
-    One state is reported once, at the mean of all its orientations; the
-    closest two waters are merged first, then again, until no two are one
-    state. Two equal gaussian peaks are told apart from about 2.4 to 2.7
-    standard deviations, the more orientations the closer. Nothing is found
-    when no pair of clusters can be reported.
+    not lower than at either mean by more than the noise of the counts (mean
+    directions less than 5 degrees apart are always one). One state is
+    reported once, at the mean of all its orientations; the closest two
+    waters are merged first, then again, until no two are one state. Two
+    equal gaussian peaks (a dip from 2 standard deviations apart) are told
+    apart from 4.5 standard deviations with 30 orientations each, 3.9 with
+    50, 3.5 with 100 and 3.1 with 300. Nothing is found when fewer than two
+    waters can be reported: a WCW has several sets of preferred orientations.
 
     Args:
         orientations (np.ndarray): array of hydrogen
@@ -904,6 +905,9 @@ def find_weakly_conserved_orientations(
         weakly = __distinct_waters(
             orientations, labels, pairs, molecules, angstd_cutoff
         )
+        # several preferred orientations: a single one is not weakly conserved
+        if len(weakly) < 2:
+            weakly = []
         if verbose > 1:
             for ws in weakly:
                 print("weakly combo", ws[0], ws[1])
@@ -1069,17 +1073,18 @@ def __whole_xi_clusters(
     # inner clusters come first in the hierarchy
     for start, end in cc.cluster_hierarchy_:
         inside = np.unique(labels[start : end + 1])
-        if len(inside) > 1 and inside[0] == -1:
+        clusters = inside[inside != -1]
+        if len(inside) > 1:
             part, mean = ordered[start : end + 1], ordered[start : end + 1].mean(0)
             spread = np.sqrt(np.mean(__angles_to_mean_direction(part, part, True) ** 2))
             offset = max(
                 __angles_to_mean_direction(
                     mean, part[labels[start : end + 1] == k], True
                 )
-                for k in inside[1:]
+                for k in clusters
             )
             if spread <= max_spread and offset <= max_spread / 2:
-                labels[start : end + 1] = inside[1]
+                labels[start : end + 1] = clusters[0]
     whole = np.empty_like(labels)
     whole[cc.ordering_] = labels
     return whole
@@ -1225,13 +1230,13 @@ def __distinct_waters(
 def __one_peak(x: np.ndarray, y: np.ndarray) -> bool:
     """Whether the orientations x and y form one peak rather than two.
 
-    Two peaks have a lower density at the midpoint of the mean directions than
-    at either of them, along the line through them: a gaussian kernel density
-    of all the orientations, bandwidth by Silverman's rule of thumb. Two equal
-    gaussian peaks (a dip from 2 standard deviations apart) are two from 2.7
-    standard deviations apart with 100 orientations, 2.4 with 600. Mean
-    directions less than 5 degrees apart are one peak whatever the shape.
-    Not ment for general usage.
+    Along the line through their mean directions, two peaks have a lower
+    density at the midpoint than at either mean, by more than two standard
+    errors of a count (the density is a count of orientations near a point:
+    a gaussian kernel, bandwidth by Silverman's rule of thumb from the spread
+    of x and of y about their own means), so that a gap between two lumps of a
+    few orientations is no dip. Mean directions less than 5 degrees apart are
+    one peak whatever the shape. Not ment for general usage.
 
     """
     x, y = __unit(x), __unit(y)
@@ -1240,9 +1245,13 @@ def __one_peak(x: np.ndarray, y: np.ndarray) -> bool:
         return True
     axis = my - mx
     t = (np.vstack([x, y]) - mx) @ axis / (axis @ axis)
-    h = 1.06 * t.std() * len(t) ** -0.2
-    density = [np.sum(np.exp(-0.5 * ((t - c) / h) ** 2)) for c in (0, 0.5, 1)]
-    return density[1] >= min(density[0], density[2])
+    # x is at 0 along the line, y at 1
+    spread = np.sqrt(np.mean((t - np.repeat([0.0, 1.0], [len(x), len(y)])) ** 2))
+    if not spread:
+        return False
+    h = 1.06 * spread * len(t) ** -0.2
+    mid, *ends = (np.sum(np.exp(-0.5 * ((t - c) / h) ** 2)) for c in (0.5, 0, 1))
+    return min(ends) - mid <= 2 * np.sqrt(min(ends) + mid)
 
 
 def __angles_to_mean_direction(

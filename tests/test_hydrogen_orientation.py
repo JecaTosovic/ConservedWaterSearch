@@ -7,6 +7,7 @@ except ImportError:
     plt = None
 
 import inspect
+import types
 import warnings
 
 import numpy as np
@@ -62,7 +63,9 @@ def test_water_types_from_files(data_file):
     )
     if make_ho_plots > 0 and plt is not None:
         plt.show()
-    if "not_conserved" in data_label:
+    # sample_circular_only_WCW: its one pair at the water angle is a single
+    # water that 4 of 185 molecules have, not several preferred orientations
+    if "not_conserved" in data_label or data_label == "sample_circular_only_WCW":
         assert len(res) == 0
     else:
         assert len(res) > 0
@@ -527,19 +530,27 @@ def test_hcw_angles_to_the_mean_vector():
     assert [r[2] for r in res] == ["HCW", "HCW"]
 
 
-@pytest.mark.parametrize(("radius_deg", "n_waters"), [(30, 1), (35, 0)])
+# two pairs of directions at the water angle, neither near it from x or from x
+# turned 104.5 deg about z
+WCW_ELSEWHERE = [(0.511, -0.678, -0.529), (-0.666, 0.372, -0.647)]
+WCW_ELSEWHERE += [(-0.966, 0.029, 0.258), (0.355, -0.819, 0.451)]
+
+
+@pytest.mark.parametrize(("radius_deg", "n_waters"), [(30, 2), (35, 0)])
 def test_wcw_pair_angles_to_the_mean_direction(radius_deg, n_waters):
-    # two rings of 30 orientations around two directions at the water angle: at
-    # 35 deg the angles of each ring to the mean direction of the other spread by
-    # more than the WCW cutoff of 22.5 deg (to the shorter mean vector by less)
+    # two rings of 30 orientations around two directions at the water angle and
+    # a tight pair of 30 elsewhere: at 35 deg the angles of each ring to the mean
+    # direction of the other spread by more than the WCW cutoff of 22.5 deg (to
+    # the shorter mean vector by less), leaving the tight pair alone, no WCW
     rng = np.random.default_rng(0)
-    a = _random_unit(rng)
+    x, _, z = np.eye(3)
     radius = np.tan(np.deg2rad(radius_deg))
     orientations = np.vstack(
         [
-            _ring(rng, a, 30, radius),
-            _ring(rng, _rotated(rng, a, WATER_ANGLE_DEG), 30, radius),
+            _ring(rng, x, 30, radius),
+            _ring(rng, _turned(x, z, WATER_ANGLE_DEG), 30, radius),
         ]
+        + [_ring(rng, d / np.linalg.norm(d), 30) for d in WCW_ELSEWHERE[:2]]
     )
     res = ConservedWaterSearch.hydrogen_orientation.find_weakly_conserved_orientations(
         orientations, xi=0.05
@@ -591,8 +602,7 @@ def test_wcw_explained_by_angles_to_the_mean_direction(monkeypatch, triplet):
             _ring(rng, np.cos(t) * x + s * np.sin(t) * y, 6, wide) for s in (1, -1)
         ]
     else:
-        others = [(0.511, -0.678, -0.529), (-0.666, 0.372, -0.647)]
-        others += [(-0.966, 0.029, 0.258), (0.355, -0.819, 0.451)]
+        others = WCW_ELSEWHERE
         rings = [_ring(rng, d, 12, wide) for d in (x, _turned(x, z, WATER_ANGLE_DEG))]
     sizes = [len(r) for r in rings] + [12, 12, 6, 6]
     orientations = np.vstack(
@@ -668,6 +678,22 @@ def test_hcw_growth_does_not_depend_on_vector_length():
     grown = whole(cc, orientations, 17.0)
     assert np.count_nonzero(grown != cc.labels_)
     assert np.array_equal(whole(cc, 3 * orientations, 17.0), grown)
+
+
+def test_hcw_growth_without_noise():
+    # an enclosing xi cluster of two clusters 3 deg apart and no noise is one
+    ho = ConservedWaterSearch.hydrogen_orientation
+    a = np.array([1.0, 0, 0])
+    b = _turned(a, np.array([0, 0, 1.0]), 3)
+    rng = np.random.default_rng(0)
+    orientations = np.vstack([_ring(rng, a, 5), _ring(rng, b, 5)])
+    cc = types.SimpleNamespace(
+        labels_=np.repeat([0, 1], 5),
+        ordering_=np.arange(10),
+        cluster_hierarchy_=np.array([[0, 4], [5, 9], [0, 9]]),
+    )
+    grown = ho.__dict__["__whole_xi_clusters"](cc, orientations, 17.0)
+    assert grown.tolist() == [0] * 10
 
 
 def test_molecule_rows_in_either_layout():
@@ -766,10 +792,10 @@ def test_one_wide_state_is_one_water_at_its_mean():
     assert _angle(water, state.mean(0)) < 1e-6
 
 
-@pytest.mark.parametrize("apart", [8, 16])
+@pytest.mark.parametrize("apart", [10, 16])
 def test_two_states_are_two_waters(apart):
-    # two states scattered 2 deg, 8 or 16 deg apart (within the HCW cutoff):
-    # two peaks, two waters, each at its own mean
+    # two states of 30 scattered 2 deg, 10 or 16 deg apart (within the HCW
+    # cutoff): two peaks, two waters, each at its own mean
     waters = _waters_of([_disc(B_DIR, 30, 2.0), _disc(_along(apart), 30, 2.0)])
     assert len(waters) == 2
     assert (
@@ -778,7 +804,7 @@ def test_two_states_are_two_waters(apart):
     )
 
 
-@pytest.mark.parametrize("sizes", [(10, 20, 10), (20, 10, 10), (10, 10, 20)])
+@pytest.mark.parametrize("sizes", [(20, 30, 20), (30, 20, 20), (20, 20, 30)])
 def test_states_in_a_row_do_not_depend_on_the_biggest(sizes):
     # three states scattered 2 deg, 14 deg apart one after the other: three
     # waters whichever state has the most molecules
@@ -787,30 +813,30 @@ def test_states_in_a_row_do_not_depend_on_the_biggest(sizes):
     assert sorted(round(_angle(w, B_DIR) / 14) for w in waters) == [0, 1, 2]
 
 
-@pytest.mark.parametrize(("apart_sd", "n_waters"), [(2, 1), (3, 2)])
+@pytest.mark.parametrize(("apart_sd", "n_waters"), [(2, 1), (3, 1), (4.5, 2)])
 def test_one_or_two_peaks_of_two_equal_states(apart_sd, n_waters):
-    # two equal states scattered 6 deg: their orientations form one peak up to
-    # about 2.4 standard deviations apart (a dip from 2), one water at the mean
-    # of both; then two peaks, two waters
+    # two equal states of 50 scattered 3 deg: their density has a dip from 2
+    # standard deviations apart, deeper than the noise of the counts from 3.9;
+    # before that one water at the mean of both
     waters = _waters_of(
-        [_disc(B_DIR, 50, 6.0), _disc(_along(6.0 * apart_sd), 50, 6.0)],
+        [_disc(B_DIR, 50, 3.0), _disc(_along(3.0 * apart_sd), 50, 3.0)],
     )
     assert len(waters) == n_waters
     if n_waters == 1:
-        assert _angle(waters[0], _along(3.0 * apart_sd)) < 1
+        assert _angle(waters[0], _along(1.5 * apart_sd)) < 0.5
 
 
 def test_a_state_between_two_goes_with_the_nearer():
-    # 30 molecules at 0, 10 at 1.8 sd and 30 at 4 sd (sd 4): the small state is
-    # one peak with each big one, but the three are two peaks; it goes with the
-    # nearer big state
-    sizes, at = (30, 10, 30), (0.0, 7.2, 16.0)
+    # 30 molecules at 18 deg, 10 at 6 deg and 30 at 0 (scattered 3 deg): the
+    # small state is one peak with the big one 6 deg away, which is the closer
+    # pair, and the three are two peaks
+    sizes, at = (30, 10, 30), (18.0, 6.0, 0.0)
     waters = _waters_of(
-        [_disc(_along(t), m, 4.0) for t, m in zip(at, sizes, strict=True)]
+        [_disc(_along(t), m, 3.0) for t, m in zip(at, sizes, strict=True)],
+        max_angle=22.5,
     )
-    assert len(waters) == 2
     assert sorted(_angle(w, B_DIR) for w in waters) == pytest.approx(
-        [10 * 7.2 / 40, 16.0], abs=0.5
+        [10 * 6.0 / 40, 18.0], abs=0.5
     )
 
 
@@ -870,12 +896,13 @@ def test_wcw_angle_spread_defaults():
 def test_wcw_does_not_report_cluster_counted_only_in_a_triplet():
     # the biggest cluster is counted only together with the noise and another
     # cluster (a triplet): their angles to its mean direction spread by more than
-    # the WCW cutoff, so it is in no water; the one pair at the water angle is
+    # the WCW cutoff, so it is in no water; the one pair at the water angle is a
+    # single water (4 of 185 molecules within 15 deg of it), so not WCW
     orientations = np.loadtxt("tests/data/sample_circular_only_WCW.dat")
     res = ConservedWaterSearch.hydrogen_orientation.find_weakly_conserved_orientations(
         orientations, xi=0.001
     )
-    assert [r[2] for r in res] == ["WCW"]
+    assert res == []
 
 
 def test_hcw_found_at_30_molecules():

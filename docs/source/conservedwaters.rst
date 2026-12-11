@@ -33,6 +33,8 @@ Conserved waters are categorized into three main types based on hydrogen atom or
 
 - **Weakly Conserved Water (WCW)**: Hydrogen atoms can have several sets of preferred orientations without a single dominant one. WCWs can have different configurations, such as doublets (WCW-I), triplet (WCW-II), or a circular orientation (WCW-III).
 
+Each preferred orientation is reported as one water. Orientations whose distribution has a single peak, however wide, come out as one water at the mean of the whole peak; two peaks with a dip between them come out as two waters, each at its own mean. A WCW therefore always has at least two waters.
+
 
 .. image:: https://raw.githubusercontent.com/JecaTosovic/ConservedWaterSearch/main/docs/source/figs/WaterTypes.png
   :width: 700
