@@ -20,7 +20,7 @@ Conserved water molecules can be classified into 3 distinct conserved water type
 .. image:: https://raw.githubusercontent.com/JecaTosovic/ConservedWaterSearch/main/docs/source/figs/WaterTypes.png
   :width: 700
 
-Both, MSRC and SC can be used with either OPTICS (via `sklearn <https://scikit-learn.org/stable/modules/generated/sklearn.cluster.OPTICS.html>`_) and HDBSCAN (via `sklearn <https://scikit-learn.org/stable/modules/generated/sklearn.cluster.HDBSCAN.html>`__), and HDBSCAN can also run on an NVIDIA GPU through `cuML <https://docs.rapids.ai/api/cuml/stable/>`_. MSRC approach using either of the two algorithms produces better quality results at the cost of computational time, while SC approach produces lower quality results at a fraction of the computational cost.
+Both, MSRC and SC can be used with either OPTICS (via `sklearn <https://scikit-learn.org/stable/modules/generated/sklearn.cluster.OPTICS.html>`_) and HDBSCAN (via `sklearn <https://scikit-learn.org/stable/modules/generated/sklearn.cluster.HDBSCAN.html>`__), and HDBSCAN can also run on an NVIDIA GPU through `cuML <https://docs.rapids.ai/api/cuml/stable/>`_. HDBSCAN is the default; OPTICS (:code:`clustering_algorithm="OPTICS"`) provides slightly better results, but is also slower. MSRC approach using either of the two algorithms produces better quality results at the cost of computational time, while SC approach produces lower quality results at a fraction of the computational cost.
 
 Important links
 ===============
@@ -100,7 +100,8 @@ The easiest way to use CWS is by calling :code:`WaterClustering` class. The star
    # Number of snapshots
    Nsnap = 20
    # replace with your own data: coordinates extracted from the aligned trajectory
-   # (e.g. with WaterNetworkAnalysis), oxygens shape (N, 3), hydrogens shape (2N, 3)
+   # (e.g. with WaterNetworkAnalysis), oxygens shape (N, 3), hydrogens shape (2N, 3);
+   # the molecules may come in any order, the results do not depend on it
    Opos = np.loadtxt("oxygen_coordinates.dat")
    Hpos = np.loadtxt("hydrogen_coordinates.dat")
    wc = WaterClustering(nsnaps=Nsnap)
