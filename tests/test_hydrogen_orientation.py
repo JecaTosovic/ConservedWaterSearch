@@ -858,7 +858,7 @@ def test_directions_less_than_5_degrees_apart_are_one_water():
 def test_water_more_molecules_have_comes_first():
     # clusters 0, 1 hold both hydrogens of 10 molecules, 2 and 3 of 5 and more
     # orientations (15 each): the water of 0 and 1 is first
-    x, y, z = np.eye(3)
+    x, _, z = np.eye(3)
     dirs = [x, _turned(x, z, WATER_ANGLE_DEG), -x, _turned(-x, z, WATER_ANGLE_DEG)]
     first = [0] * 10 + [2] * 5 + [2] * 5 + [3] * 5
     second = [1] * 10 + [3] * 5 + [2] * 5 + [3] * 5
