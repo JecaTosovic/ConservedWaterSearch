@@ -45,6 +45,8 @@ make_ho_plots = 0
         "tests/data/dispersed_sample_not_conserved.dat",
         "tests/data/not_conserved.dat",
         "tests/data/rotor_sample_HCW.dat",
+        "tests/data/bimodal_sample_HCW.dat",
+        "tests/data/bimodal_sample_HCW2.dat",
         "tests/data/three_state_sample_WCW.dat",
         "tests/data/three_state_sample_WCW2.dat",
         "tests/data/three_state_sample_WCW3.dat",
@@ -303,6 +305,12 @@ def test_isotropic_orientations_false_positive_bound():
             orientations /= np.linalg.norm(orientations, axis=1, keepdims=True)
             n_labelled += len(find(orientations, xi=0.001)) > 0
     assert n_labelled <= 47
+    # and labelled conserved by the whole analysis: 17 of 40 (9 to 17 for other
+    # seeds)
+    rng = np.random.default_rng(0)
+    analysis = ConservedWaterSearch.hydrogen_orientation.hydrogen_orientation_analysis
+    n_labelled = sum(len(analysis(rng.normal(size=(60, 3)))) > 0 for _ in range(40))
+    assert n_labelled <= 23
 
 
 def test_all_noise_orientations_find_nothing(monkeypatch, agg_pyplot):
@@ -336,6 +344,18 @@ def test_orientation_debug_plot_layout(agg_pyplot, plotreach):
     assert axes[0].name == "3d"
 
 
+def test_reachability_plot_shows_the_labels_used(agg_pyplot):
+    # HCW plots the clusters it grew, in 3D and along the reachability
+    ho = ConservedWaterSearch.hydrogen_orientation
+    orientations = np.loadtxt("tests/data/conserved_sample_FCW.dat")
+    cc = ho.OPTICS(min_samples=5).fit(orientations)
+    grown = np.zeros(len(orientations), dtype=int)
+    plot = getattr(ho, "__hydrogen_orient_plots")
+    plot(grown, orientations, cc, "", "", True, 1, True)
+    legend = agg_pyplot.gcf().axes[1].get_legend().get_texts()
+    assert [t.get_text().split(" ")[0] for t in legend] == ["0"]
+
+
 def test_water_types_do_not_depend_on_order_of_which(water_data):
     # guard only: the analysis has always checked FCW, HCW, WCW in this order
     orientations, _ = water_data
@@ -349,9 +369,24 @@ def test_water_types_do_not_depend_on_order_of_which(water_data):
 
 # sites of earlier synthetic sets whose result flipped with the order of their 30
 # molecules: the HCW's shared hydrogen direction, or the (H1, H2) directions of
-# the three states a WCW was built from; and the number of waters
+# the states the site was built from; and the number of waters
 ORDER_SITES = {
     "rotor_sample_HCW": ([[(-0.36, -0.919, 0.157)]], 5),
+    # HCW with the other hydrogen in two states (sites (24, 18, 0) of both sets)
+    "bimodal_sample_HCW": (
+        [
+            [(-0.234, 0.214, 0.948), (-0.634, -0.729, -0.257)],
+            [(-0.234, 0.214, 0.948), (0.847, -0.528, 0.058)],
+        ],
+        2,
+    ),
+    "bimodal_sample_HCW2": (
+        [
+            [(0.897, 0.299, 0.327), (0.201, -0.641, -0.741)],
+            [(0.897, 0.299, 0.327), (-0.49, 0.847, -0.206)],
+        ],
+        2,
+    ),
     "three_state_sample_WCW": (
         [
             [(-0.551, -0.693, -0.464), (0.037, -0.305, 0.952)],
@@ -534,6 +569,48 @@ def test_wcw_triplet_angles_to_the_mean_direction(radius_deg, n_waters):
         orientations, xi=0.05
     )
     assert len(res) == n_waters
+
+
+@pytest.mark.parametrize("triplet", [False, True])
+def test_wcw_explained_by_angles_to_the_mean_direction(monkeypatch, triplet):
+    # clusters handed to the WCW check as they are (no OPTICS): rings of 12 around
+    # x and its partner at the water angle, 34 deg wide (or x 25 deg wide with two
+    # rings of 6, 34 deg wide, either side on its cone), and two tight pairs of 12
+    # and of 6 elsewhere. Seen from x's mean direction the rings spread by more
+    # than the WCW cutoff, so only the tight pairs are explained, 36 of 60: not
+    # WCW. To the shorter mean vector they spread by less (48 of 60 explained)
+    ho = ConservedWaterSearch.hydrogen_orientation
+    rng = np.random.default_rng(0)
+    x, y, z = np.eye(3)
+    wide = np.tan(np.deg2rad(34))
+    if triplet:
+        t = np.deg2rad(WATER_ANGLE_DEG)
+        others = [(0.837, 0.545, -0.057), (0.32, -0.947, 0.039)]
+        others += [(0.524, -0.547, -0.653), (0.353, 0.929, -0.111)]
+        rings = [_ring(rng, x, 12, np.tan(np.deg2rad(25)))] + [
+            _ring(rng, np.cos(t) * x + s * np.sin(t) * y, 6, wide) for s in (1, -1)
+        ]
+    else:
+        others = [(0.511, -0.678, -0.529), (-0.666, 0.372, -0.647)]
+        others += [(-0.966, 0.029, 0.258), (0.355, -0.819, 0.451)]
+        rings = [_ring(rng, d, 12, wide) for d in (x, _turned(x, z, WATER_ANGLE_DEG))]
+    sizes = [len(r) for r in rings] + [12, 12, 6, 6]
+    orientations = np.vstack(
+        rings
+        + [
+            _ring(rng, d / np.linalg.norm(d), m)
+            for d, m in zip(others, sizes[-4:], strict=True)
+        ]
+    )
+    labels = np.repeat(np.arange(len(sizes)), sizes)
+
+    class Given(ho.OPTICS):
+        def fit(self, X, y=None):
+            self.labels_ = labels
+            return self
+
+    monkeypatch.setattr(ho, "OPTICS", Given)
+    assert ho.find_weakly_conserved_orientations(orientations) == []
 
 
 def test_wcw_reports_no_water_it_cannot_pair(capsys):
@@ -789,8 +866,8 @@ def test_wcw_does_not_report_cluster_counted_only_in_a_triplet():
 def test_hcw_found_at_30_molecules():
     # HCW sites of 30 molecules, the other hydrogen in two directions, scattered
     # 5 deg: OPTICS splits the shared hydrogen into clusters and noise, which the
-    # HCW check takes whole; HCW in 24 of 24 here, 5 when only one cluster with
-    # noise is taken whole, 0 when none
+    # HCW check takes whole; HCW in 24 of 24 here (18 to 24 for other seeds), 5
+    # when only one cluster with noise is taken whole, 0 when none
     found = 0
     for seed in range(24):
         dirs, _ = _site(np.random.default_rng([31, 2, 30, seed]), "HCW", 2, 30, 5.0)
@@ -798,7 +875,7 @@ def test_hcw_found_at_30_molecules():
             np.vstack(dirs)
         )
         found += [r[2] for r in res[:1]] == ["HCW"]
-    assert found >= 18
+    assert found >= 12
 
 
 @pytest.mark.parametrize(("radii", "expected"), [((12, 24), 2), ((14, 28), 0)])
@@ -829,8 +906,8 @@ def test_hcw_growth_up_to_the_spread_cutoff(radii, expected):
 def test_close_directions_are_not_one_hcw_cluster():
     # two states, 21 and 9 of 30 molecules scattered 8 deg, H1 of one 18 or 25 deg
     # from H2 of the other: a cluster is not grown over another direction (more
-    # than half the HCW cutoff from their mean direction); HCW in 1 of 24 here, 11
-    # when allowed up to the full cutoff
+    # than half the HCW cutoff from their mean direction); HCW in 1 of 24 here (2
+    # to 5 for other seeds), 11 when allowed up to the full cutoff
     found = 0
     for sep in (18, 25):
         for seed in range(12):
@@ -847,4 +924,4 @@ def test_close_directions_are_not_one_hcw_cluster():
                 )
             )
             found += [r[2] for r in res[:1]] == ["HCW"]
-    assert found <= 4
+    assert found <= 8

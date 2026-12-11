@@ -955,7 +955,7 @@ def __hydrogen_orient_plots(
         # left half when the reachability plot takes the right half
         fig = __plot3Dorients(121 if plotreach else 111, labels, orientations, ss)
         if plotreach:
-            __plotreachability(122, orientations, cc, fig=fig, tit=rtit)
+            __plotreachability(122, orientations, cc, fig=fig, tit=rtit, labels=labels)
 
 
 def __plot3Dorients(subplot, labels: int, orientations: np.ndarray, tip: str) -> Figure:
@@ -1004,11 +1004,11 @@ def __plot3Dorients(subplot, labels: int, orientations: np.ndarray, tip: str) ->
 
 
 def __plotreachability(
-    subplot, orientations, cc, fig: Figure | None = None, tit=None
+    subplot, orientations, cc, fig: Figure | None = None, tit=None, labels=None
 ) -> Figure:
     """Function for plotting reachability.
 
-    For debuging purposes only.
+    Coloured by labels (OPTICS's own by default). For debuging purposes only.
 
     """
     if plt is None:
@@ -1019,8 +1019,8 @@ def __plotreachability(
         fig: Figure = plt.figure()
     if not isinstance(cc, OPTICS):
         return fig
-    lblls = cc.labels_[cc.ordering_]
-    labels = cc.labels_
+    labels = cc.labels_ if labels is None else labels
+    lblls = labels[cc.ordering_]
     reachability = cc.reachability_[cc.ordering_]
     ax2 = fig.add_subplot(subplot)
     fig.gca().set_prop_cycle(None)
