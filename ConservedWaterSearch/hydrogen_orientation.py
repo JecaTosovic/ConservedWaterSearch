@@ -612,13 +612,14 @@ def find_weakly_conserved_orientations(
     triplet) is not reported. The molecules are rows 2k and 2k + 1 or
     rows k and k + n (H1s, then H2s, as
     :py:class:`ConservedWaterSearch.water_clustering.WaterClustering` passes
-    them), whichever has the median angle of its pairs of rows nearer
-    104.5, if within angdiff_cutoff; without such a layout the partner is
-    the one closest to the water angle. Two waters whose directions are
-    within angstd_cutoff of each other are one state when, for each
-    hydrogen, their orientations form one peak: along the line through the
-    two mean directions, their density at the midpoint is no lower than at
-    either mean (mean directions less than 5 degrees apart are always one).
+    them), of those whose pairs of rows have their median angle within
+    angdiff_cutoff of 104.5 the one nearer it on average; without such a
+    layout the partner is the one closest to the water angle. Two waters
+    whose directions are within angstd_cutoff of each other are one state
+    when, for each hydrogen, their orientations form one peak: along the
+    line through the two mean directions, their density at the midpoint is
+    no lower than at either mean (mean directions less than 5 degrees apart
+    are always one).
     One state is reported once, at the mean of all its orientations; the
     closest two waters are merged first, then again, until no two are one
     state. Two equal gaussian peaks are told apart from about 2.4 to 2.7
@@ -1097,9 +1098,10 @@ def __unit(vectors: np.ndarray) -> np.ndarray:
 def __molecule_rows(orientations: np.ndarray, max_dev: float) -> tuple | None:
     """Rows of the first and of the second hydrogen of each molecule, or None.
 
-    Rows k and k + n (H1s, then H2s) or rows 2k and 2k + 1, whichever has its
-    median angle between the two hydrogens nearer the water angle, if that is
-    within max_dev of it. Not ment for general usage.
+    Rows k and k + n (H1s, then H2s) or rows 2k and 2k + 1, of those whose
+    median angle between the two hydrogens is within max_dev of the water
+    angle the one nearer it on average: in the other layout many pairs can be
+    two molecules of one state, at the water angle. Not ment for general usage.
 
     """
     n = len(orientations) // 2
@@ -1109,9 +1111,9 @@ def __molecule_rows(orientations: np.ndarray, max_dev: float) -> tuple | None:
         (np.arange(0, 2 * n, 2), np.arange(1, 2 * n, 2)),
     ):
         cos = np.sum(__unit(orientations[first]) * __unit(orientations[second]), axis=1)
-        dev = np.median(np.abs(np.degrees(np.arccos(np.clip(cos, -1, 1))) - 104.5))
-        if dev < max_dev and (best is None or dev < best[0]):
-            best = (dev, first, second)
+        dev = np.abs(np.degrees(np.arccos(np.clip(cos, -1, 1))) - 104.5)
+        if np.median(dev) < max_dev and (best is None or np.mean(dev) < best[0]):
+            best = (np.mean(dev), first, second)
     return None if best is None else best[1:]
 
 

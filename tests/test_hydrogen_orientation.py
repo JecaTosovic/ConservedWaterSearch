@@ -687,6 +687,21 @@ def test_molecule_rows_in_either_layout():
     first, second = rows(np.vstack([h1, h2]), 15)
     assert first.tolist() == list(range(29))
     assert second.tolist() == list(range(29, 58))
+    # 5 molecules of an HCW scattered 12 deg, H1s then H2s: rows 2k, 2k + 1 have
+    # more pairs near the water angle (median 1.6 deg off against 6.7), but rows
+    # k, k + 5 are nearer on average (7.0 deg off against 37.6)
+    dirs, _ = _site(np.random.default_rng(236), "HCW", 3, 5, 12.0)
+    few = np.vstack(dirs[:, np.random.default_rng(1236).permutation(5)])
+    off = [
+        np.abs([_angle(few[i], few[j]) - WATER_ANGLE_DEG for i, j in pairs])
+        for pairs in (
+            zip(range(5), range(5, 10), strict=True),
+            zip(range(0, 10, 2), range(1, 10, 2), strict=True),
+        )
+    ]
+    assert np.median(off[1]) < np.median(off[0]) < 15
+    assert np.mean(off[0]) < np.mean(off[1])
+    assert rows(few, 15)[0].tolist() == list(range(5))
     # an odd number of rows leaves the last one out
     assert rows(np.vstack([h1, h2])[:-1], 15)[0].tolist() == list(range(28))
     assert rows(rng.normal(size=(60, 3)), 15) is None
