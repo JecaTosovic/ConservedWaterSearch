@@ -434,10 +434,11 @@ def find_half_conserved_orientations(
     and if spread of orientations is sufficiently low. A cluster OPTICS
     labels only in part, the rest as noise or as further clusters, is taken
     whole, as long as its orientations stay within angstd_cutoff (rms angle)
-    of their mean direction and form one peak. Waters whose other hydrogen's orientations form
-    one peak are one state, reported once at the mean of all of them; two
-    peaks with a dip between them are two waters (for waters up to
-    angstd_cutoff apart, see :py:func:`find_weakly_conserved_orientations`).
+    of their mean direction and form one peak. Waters whose other hydrogen's
+    orientations form one peak are one state, reported once at the mean of
+    all of them; two peaks with a dip between them are two waters (for waters
+    up to angstd_cutoff apart, see
+    :py:func:`find_weakly_conserved_orientations`).
 
     Args:
         orientations (np.ndarray): array of hydrogen
