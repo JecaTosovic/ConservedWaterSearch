@@ -109,9 +109,11 @@ def _replacing(*file_names):
 
 
 # first line of a data file: the waters the results file held, where the scan goes
-# on, and a digest of the results file's lines (see restart_cluster)
+# on, and a check of the results file's lines (see restart_cluster); a "digest"
+# was taken otherwise, by an earlier version
 _HEADER = re.compile(
-    r"# waters\s+(\d+)\s+(?:next\s+(\S+)\s+(\d+)|finished)(?:\s+digest\s+(\w+))?\s*"
+    r"# waters\s+(\d+)\s+(?:next\s+(\S+)\s+(\d+)|finished)"
+    r"(?:\s+(check|digest)\s+(\w+))?\s*"
 )
 
 
@@ -331,8 +333,8 @@ class WaterClustering:
                 found and when it ends; when it starts, both files are
                 written before either replaces an existing one, the data
                 file first. The file starts with a comment line,
-                ``# waters N next TYPE K digest D`` or
-                ``# waters N finished digest D`` (see
+                ``# waters N next TYPE K check D`` or
+                ``# waters N finished check D`` (see
                 :py:meth:`restart_cluster`), so it is never empty. Without
                 ``output_file`` it counts the waters found, which only
                 :py:meth:`save_results` writes to a results file: a restart
@@ -712,8 +714,8 @@ class WaterClustering:
         """Read the options and results and restart the clustering procedure.
 
         The results read are kept and new waters are added to them. The data
-        file starts with a comment line, ``# waters N next TYPE K digest D``
-        or ``# waters N finished digest D``, so it is never empty: N is the
+        file starts with a comment line, ``# waters N next TYPE K check D``
+        or ``# waters N finished check D``, so it is never empty: N is the
         number of waters the results file held when the data file was
         written, the scan goes on with water type TYPE at index K of
         ``min_samples``, or not at all once the run finished, and D is 16
@@ -731,7 +733,7 @@ class WaterClustering:
         files before either replaces its old one, the data file first, so a
         run stopped between the two renames of its first checkpoint over the
         files of another run leaves files a restart rejects. Data files of
-        earlier versions have no digest, and then only N is checked, or no
+        earlier versions have no such D, and then only N is checked, or no
         such line: every water read is kept and the scan starts over.
 
         If ``output_file`` or ``restart_data_file`` is set, it is overwritten
@@ -770,14 +772,14 @@ class WaterClustering:
             with open(partial_data_file) as f:
                 first = f.readline()
             # the waters the results file held at this checkpoint, where the scan
-            # goes on and their digest; files of earlier versions have no digest,
+            # goes on and their check; files of earlier versions have no check,
             # or no header: they keep every water and start over
             header = _HEADER.fullmatch(first)
             if header is None and first.startswith("# waters"):
                 msg = (
                     f"{partial_data_file} starts with {first.strip()!r}, not"
-                    " '# waters N next TYPE K digest D' or"
-                    " '# waters N finished digest D'"
+                    " '# waters N next TYPE K check D' or"
+                    " '# waters N finished check D'"
                 )
                 raise ValueError(msg)
             n_saved = None if header is None else int(header[1])
@@ -813,12 +815,12 @@ class WaterClustering:
                         " saved with: the files were edited or are not of one run"
                     )
                     raise ValueError(msg)
-                if header is not None and header[4] is not None:
+                if header is not None and header[4] == "check":
                     with open(partial_results_file) as f:
                         lines = f.read().splitlines()
                     # "next TYPE K" or "finished"
                     scan = " ".join(first.split()[3 : 4 if header[2] is None else 6])
-                    if header[4] != _digest(lines, n_saved, scan):
+                    if header[5] != _digest(lines, n_saved, scan):
                         msg = (
                             f"{partial_data_file} was saved with other lines 1 to 21"
                             f" or first {n_saved} waters than {partial_results_file}"
@@ -1782,7 +1784,7 @@ class WaterClustering:
         """Save the rows left, and with ``results`` the results file too.
 
         Both files are written before either replaces its earlier one, and the
-        data file goes first: its digest rejects any other results file.
+        data file goes first: its check rejects any other results file.
         """
         # the results file's text as it is written; without an output_file, as
         # save_results would write it
@@ -1803,7 +1805,7 @@ class WaterClustering:
             scan = f"next {types[w]} {k}" if w < len(types) else "finished"
             digest = _digest(text.splitlines(), n, scan)
             files[self.restart_data_file] = lambda name: np.savetxt(
-                name, data, header=f"waters {n} {scan} digest {digest}"
+                name, data, header=f"waters {n} {scan} check {digest}"
             )
         if results and self.output_file is not None:
 
