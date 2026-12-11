@@ -23,7 +23,7 @@ def hydrogen_orientation_analysis(
     min_samp_data_size_pct: float = 0.15,
     nonFCW_angdiff_cutoff: float = 15,
     HCW_angstd_cutoff: float = 17,
-    WCW_angstd_cutoff: float = 20,
+    WCW_angstd_cutoff: float = 22.5,
     weakly_explained: float = 0.7,
     xiFCW: tuple[float] | list[float] = (0.03,),
     xiHCW: tuple[float] | list[float] = (0.05, 0.01),
@@ -56,7 +56,12 @@ def hydrogen_orientation_analysis(
 
     Args:
         orientations (np.ndarray): array of hydrogen
-            orientations in space
+            orientations in space, the two hydrogens of each molecule,
+            either in consecutive rows (H1 and H2 of the first molecule,
+            then of the second, ...) or all H1 orientations followed by the
+            H2 orientations in the same order; HCW and WCW use the rows of
+            each molecule when they can tell the layout (see
+            :py:func:`find_weakly_conserved_orientations`)
         pct_size_buffer (float, optional): Minimum allowed size of the
             hydrogen orientation cluster. Defaults to 0.85.
         kmeans_ang_cutoff (float, optional): Maximum value of angle (in
@@ -78,14 +83,19 @@ def hydrogen_orientation_analysis(
         nonFCW_angdiff_cutoff (float, optional): Maximum difference (in
             deg) between 104.5 and the mean angle of orientations to the
             mean direction of a hydrogen orientation cluster allowed for
-            HCW and WCW. Defaults to 15.
+            HCW and WCW; also the largest median difference between 104.5
+            and the angle of the two hydrogens of the molecules for a row
+            layout to be used. Defaults to 15.
         HCW_angstd_cutoff (float, optional): Maximum standard deviation
             (in deg) of the angles of all other orientations to the mean
             direction of the main hydrogen orientation cluster allowed
-            for HCW. Defaults to 17.
+            for HCW; also the largest spread (rms angle to their mean
+            direction) up to which a cluster is grown, and the angle within
+            which two HCW waters are one. Defaults to 17.
         WCW_angstd_cutoff (float, optional): Maximum standard deviation
-            cutoff for WCW angles to be considered correct water angles.
-            Defaults to 20.
+            cutoff for WCW angles to be considered correct water angles;
+            also the angle within which two WCW waters are one.
+            Defaults to 22.5.
         weakly_explained (float, optional): percentage of explained
             hydrogen orientations for water to be considered WCW.
             Defaults to 0.7.
@@ -421,11 +431,19 @@ def find_half_conserved_orientations(
     loops over clusters in an attempt to find a hydrogen orientation
     cluster which is the size of oxygen cluster and weather the angle
     between that cluster with all other orientations is of right angle
-    and if spread of orientations is sufficiently low.
+    and if spread of orientations is sufficiently low. A cluster OPTICS
+    labels only in part, the rest as noise or as further clusters, is taken
+    whole, as long as its orientations stay within angstd_cutoff (rms angle)
+    of their mean direction. A water whose two directions are both within
+    angstd_cutoff of those of another is reported once, the one more
+    molecules have.
 
     Args:
         orientations (np.ndarray): array of hydrogen
-            orientations in space
+            orientations in space, the two hydrogens of each molecule,
+            either in consecutive rows (H1 and H2 of the first molecule,
+            then of the second, ...) or all H1 orientations followed by the
+            H2 orientations in the same order
         pct_size_buffer (float, optional): Minimum allowed size of the
             hydrogen orientation cluster. Defaults to 0.85.
         min_samp_data_size_pct (float, optional): Minimum samples to
@@ -435,11 +453,15 @@ def find_half_conserved_orientations(
         angdiff_cutoff (float, optional): Maximum difference (in deg)
             between 104.5 and the mean angle of all other orientations to
             the mean direction of the main hydrogen orientation cluster
-            allowed for HCW. Defaults to 15.
+            allowed for HCW; also the largest median difference between
+            104.5 and the angle of the two hydrogens of the molecules for a
+            row layout to be used. Defaults to 15.
         angstd_cutoff (float, optional): Maximum standard deviation (in
             deg) of the angles of all other orientations to the mean
             direction of the main hydrogen orientation cluster allowed
-            for HCW. Defaults to 17.
+            for HCW; also the largest spread up to which a cluster is
+            grown, and the angle within which two waters are one.
+            Defaults to 17.
         xi (float, optional): Xi value for OPTICS clustering for HCW. Don't
             touch this unless you know what you are doing.
             Defaults to 0.01.
@@ -469,12 +491,13 @@ def find_half_conserved_orientations(
         n_jobs=njobs,
     )
     cc.fit(orientations)
+    whole = __whole_xi_clusters(cc, orientations, angstd_cutoff)
     # lebels without -1
-    labels = cc.labels_[cc.labels_ != -1]
+    labels = whole[whole != -1]
     (values, counts) = np.unique(labels, return_counts=True)
     # all noise: no candidate, so nothing is found below
     bestcand = values[np.argmax(counts)] if len(counts) else None
-    labels = cc.labels_
+    labels = whole
     # if there is more then 1 cluster
     if len(np.unique(labels)) > 1:
         N_elems = len(orientations[labels == bestcand])
@@ -504,14 +527,21 @@ def find_half_conserved_orientations(
                 np.abs(np.mean(angs1all) - 104.5) < angdiff_cutoff
                 and np.std(angs1all) < angstd_cutoff
             ):
-                for j in np.unique(labels[labels != bestcand]):
-                    # -1 has to be inclueded in case main cluster is ok and -1
-                    # is everywhere, to produce a HCW still
+                # -1 has to be inclueded in case main cluster is ok and -1
+                # is everywhere, to produce a HCW still
+                pairs = [[bestcand, j] for j in np.unique(labels[labels != bestcand])]
+                for i, j in __distinct_waters(
+                    orientations,
+                    labels,
+                    pairs,
+                    __molecule_rows(orientations, angdiff_cutoff),
+                    angstd_cutoff,
+                ):
                     if verbose > 0:
-                        print("half conserved found", bestcand, j)
+                        print("half conserved found", i, j)
                     half_conserved.append(
                         __return_normalized_orientation_pair(
-                            orientations, labels, bestcand, j, "HCW"
+                            orientations, labels, i, j, "HCW"
                         )
                     )
     # Debug
@@ -552,7 +582,7 @@ def find_weakly_conserved_orientations(
     min_samp_data_size_pct: float = 0.15,
     pct_explained: float = 0.7,
     angdiff_cutoff: float = 15,
-    angstd_cutoff: float = 20.0,
+    angstd_cutoff: float = 22.5,
     xi: float = 0.01,
     njobs: int = 1,
     verbose: int = 0,
@@ -572,11 +602,28 @@ def find_weakly_conserved_orientations(
     between the two clusters is of right angle and if spread of
     orientations is sufficiently low. Aditionally triplets are checked
     as well. Here we do the same check but we are looking at cluster one
-    vs two other clusters combined.
+    vs two other clusters combined. Orientations in no cluster (OPTICS
+    noise) count as explained when at the water angle from a cluster, but
+    are never reported as a hydrogen direction. Each cluster is reported
+    with its partner at the water angle that holds the other hydrogen of
+    most of its molecules, the one closest to the water angle on a tie; a
+    cluster at the water angle from no single cluster (counted only in a
+    triplet) is not reported. The molecules are rows 2k and 2k + 1 or
+    rows k and k + n (H1s, then H2s, as
+    :py:class:`ConservedWaterSearch.water_clustering.WaterClustering` passes
+    them), whichever has the median angle of its pairs of rows nearer
+    104.5, if within angdiff_cutoff; without such a layout the partner is
+    the one closest to the water angle. A water whose two directions are
+    both within angstd_cutoff of those of another is reported once, the
+    one more molecules have. Nothing is found when no pair of clusters can
+    be reported.
 
     Args:
         orientations (np.ndarray): array of hydrogen
-            orientations in space
+            orientations in space, the two hydrogens of each molecule,
+            either in consecutive rows (H1 and H2 of the first molecule,
+            then of the second, ...) or all H1 orientations followed by the
+            H2 orientations in the same order
         pct_size_buffer (float, optional): Minimum allowed size of the
             hydrogen orientation cluster. Defaults to 0.85.
         lower_bound_pct_buffer (float, optional): Each hydrogen
@@ -598,10 +645,13 @@ def find_weakly_conserved_orientations(
         angdiff_cutoff (float, optional): Maximum difference (in deg)
             between 104.5 and the mean angle of the orientations of one
             hydrogen orientation cluster to the mean direction of the
-            other allowed for WCW. Defaults to 15.
+            other allowed for WCW; also the largest median difference
+            between 104.5 and the angle of the two hydrogens of the
+            molecules for a row layout to be used. Defaults to 15.
         angstd_cutoff (float, optional): Maximum standard deviation
-            cutoff for WCW angles to be considered correct water angles.
-            Defaults to 20.
+            cutoff for WCW angles to be considered correct water angles;
+            also the angle within which two waters are one.
+            Defaults to 22.5.
         xi (float, optional): Xi value for OPTICS clustering for WCW. Don't
             touch this unless you know what you are doing.
             Defaults to 0.01.
@@ -669,7 +719,7 @@ def find_weakly_conserved_orientations(
                     # calculate average angle between average orientation of ii
                     # and all orientations in cluster jj
                     angs1j = __angles_to_mean_direction(
-                        orientations[labels == jj], orientations[labels == ii]
+                        orientations[labels == jj], orientations[labels == ii], True
                     )
                     N_elems_jj = len(orientations[labels == jj])
                     # Debug
@@ -740,12 +790,12 @@ def find_weakly_conserved_orientations(
                     # calculate average angle between average orientation of ii
                     # and all orientations in cluster jj and kk
                     angs1jk = __angles_to_mean_direction(
-                        orientations[(labels == jj) | (labels == kk)], oi
+                        orientations[(labels == jj) | (labels == kk)], oi, True
                     )
-                    angs1j = __angles_to_mean_direction(oj, oi)
-                    angs1k = __angles_to_mean_direction(ok, oi)
-                    angsjk = __angles_to_mean_direction(ok, oj)
-                    angskj = __angles_to_mean_direction(oj, ok)
+                    angs1j = __angles_to_mean_direction(oj, oi, True)
+                    angs1k = __angles_to_mean_direction(ok, oi, True)
+                    angsjk = __angles_to_mean_direction(ok, oj, True)
+                    angskj = __angles_to_mean_direction(oj, ok, True)
                     # Debug
                     if verbose > 0 or debugH > 0:
                         maxprint = np.max([N_elems, N_elems_jj + N_elems_kk])
@@ -810,9 +860,46 @@ def find_weakly_conserved_orientations(
     if verbose > 1:
         print("total length=", total, ">", 2 * neioc * pct_explained)
         for ws in weakly:
-            print("weakly combo", ws[0], ws[1])
+            print("counted combo", ws[0], ws[1])
+    # or if angle beteween a larger set of clusters is water angle for all of
+    # them - this means that this is circular triplet or multiplet: each cluster
+    # (and -1) with a valid partner counts once
+    if total <= 2 * neioc * pct_explained:
+        credited = [
+            ii
+            for ii in lbls
+            if __best_partner(
+                orientations, labels, ii, lbls, angdiff_cutoff, angstd_cutoff
+            )
+            is not None
+        ]
+        total = np.count_nonzero(np.isin(labels, credited))
+        if verbose > 2:
+            print("total length=", total, ">", 2 * neioc * pct_explained)
     if total > 2 * neioc * pct_explained:
-        if verbose > 0:
+        # each cluster with its best partner, -1 is no hydrogen direction
+        clusters = lbls[lbls != -1]
+        molecules = __molecule_rows(orientations, angdiff_cutoff)
+        pairs = []
+        for ii in clusters:
+            best = __best_partner(
+                orientations,
+                labels,
+                ii,
+                clusters,
+                angdiff_cutoff,
+                angstd_cutoff,
+                molecules,
+            )
+            if best is not None and sorted([ii, best]) not in pairs:
+                pairs.append(sorted([ii, best]))
+        weakly = __distinct_waters(
+            orientations, labels, pairs, molecules, angstd_cutoff
+        )
+        if verbose > 1:
+            for ws in weakly:
+                print("weakly combo", ws[0], ws[1])
+        if verbose > 0 and weakly:
             print("weakly found")
         for ws in weakly:
             weakly_conserved.append(
@@ -820,60 +907,6 @@ def find_weakly_conserved_orientations(
                     orientations, labels, ws[0], ws[1], "WCW"
                 )
             )
-    # or if angle beteween a larger set of clusters is water angle for all of
-    # them - this means that this is circular triplet or multiplet
-    else:
-        used = []
-        weakly = []
-        # clusters with a valid partner, reported pairs are only new ones
-        credited = []
-        # loop over OPTICS clusters
-        for ii in lbls:
-            # check if in used
-            if ii in used:
-                continue
-            # loop over clusters but not ii
-            for jj in lbls[lbls != ii]:
-                # every valid partner credits both clusters, also one already
-                # paired; a pair is only reported when the partner is new
-                angsij = __angles_to_mean_direction(
-                    orientations[labels == jj], orientations[labels == ii]
-                )
-                angsji = __angles_to_mean_direction(
-                    orientations[labels == ii], orientations[labels == jj]
-                )
-                if verbose > 0 or debugH > 0:
-                    sk += f"ij,{ii},{jj}, angs and std ij: "
-                    sk += f"{np.abs(np.mean(angsij) - 104.5)}, {np.std(angsij)};"
-                    sk += f"ji: {np.abs(np.mean(angsji) - 104.5)},"
-                    sk += f" {np.std(angsji)} \n"
-                if (
-                    np.abs(np.mean(angsij) - 104.5) < angdiff_cutoff
-                    and np.std(angsij) < angstd_cutoff
-                ) and (
-                    np.abs(np.mean(angsji) - 104.5) < angdiff_cutoff
-                    and np.std(angsji) < angstd_cutoff
-                ):
-                    credited.extend((ii, jj))
-                    if jj not in used:
-                        weakly.append([ii, jj])
-                        used.append(ii)
-                        used.append(jj)
-        # each credited cluster (and -1) counts once
-        total = np.count_nonzero(np.isin(labels, credited))
-        if verbose > 2:
-            print("total length=", total, ">", 2 * neioc * pct_explained)
-            for ws in weakly:
-                print("weakly combo", ws[0], ws[1])
-        if total > 2 * neioc * pct_explained:
-            if verbose > 0:
-                print("weakly found")
-            for ws in weakly:
-                weakly_conserved.append(
-                    __return_normalized_orientation_pair(
-                        orientations, labels, ws[0], ws[1], "WCW"
-                    )
-                )
 
     # Debug
     if verbose > 0 or debugH > 0:
@@ -1008,16 +1041,174 @@ def __plotreachability(
     return fig
 
 
-def __angles_to_mean_direction(
-    orientations: np.ndarray, reference: np.ndarray
+def __whole_xi_clusters(
+    cc: OPTICS, orientations: np.ndarray, max_spread: float
 ) -> np.ndarray:
-    """Arccos in degrees of orientations dotted with the mean of reference.
+    """OPTICS xi labels, each cluster grown over the enclosing xi clusters.
+
+    Xi labels only the innermost clusters, so which part of a dense cluster comes
+    out as a cluster, which as further clusters and which as noise, depends on
+    the order of the input. A cluster takes in the noise and the other clusters
+    of an enclosing xi cluster as long as their orientations spread no more than
+    max_spread degrees (rms angle to their mean direction) and no cluster in it
+    is more than half that from their mean direction (another direction).
 
     Not ment for general usage.
 
     """
+    labels = cc.labels_[cc.ordering_]
+    ordered = orientations[cc.ordering_]
+    # inner clusters come first in the hierarchy
+    for start, end in cc.cluster_hierarchy_:
+        inside = np.unique(labels[start : end + 1])
+        if len(inside) > 1 and inside[0] == -1:
+            part, mean = ordered[start : end + 1], ordered[start : end + 1].mean(0)
+            spread = np.sqrt(np.mean(__angles_to_mean_direction(part, part, True) ** 2))
+            offset = max(
+                __angles_to_mean_direction(
+                    mean, part[labels[start : end + 1] == k], True
+                )
+                for k in inside[1:]
+            )
+            if spread <= max_spread and offset <= max_spread / 2:
+                labels[start : end + 1] = inside[1]
+    whole = np.empty_like(labels)
+    whole[cc.ordering_] = labels
+    return whole
+
+
+def __unit(vectors: np.ndarray) -> np.ndarray:
+    """Vectors scaled to unit length, zero vectors stay zero.
+
+    Not ment for general usage.
+
+    """
+    norms = np.linalg.norm(vectors, axis=-1, keepdims=True)
+    return vectors / np.maximum(norms, np.finfo(float).tiny)
+
+
+def __molecule_rows(orientations: np.ndarray, max_dev: float) -> tuple | None:
+    """Rows of the first and of the second hydrogen of each molecule, or None.
+
+    Rows k and k + n (H1s, then H2s) or rows 2k and 2k + 1, whichever has its
+    median angle between the two hydrogens nearer the water angle, if that is
+    within max_dev of it. Not ment for general usage.
+
+    """
+    n = len(orientations) // 2
+    best = None
+    for first, second in (
+        (np.arange(n), np.arange(n, 2 * n)),
+        (np.arange(0, 2 * n, 2), np.arange(1, 2 * n, 2)),
+    ):
+        cos = np.sum(__unit(orientations[first]) * __unit(orientations[second]), axis=1)
+        dev = np.median(np.abs(np.degrees(np.arccos(np.clip(cos, -1, 1))) - 104.5))
+        if dev < max_dev and (best is None or dev < best[0]):
+            best = (dev, first, second)
+    return None if best is None else best[1:]
+
+
+def __shared(labels: np.ndarray, molecules: tuple | None, i: int, j: int) -> int:
+    """Molecules with one hydrogen in cluster i and the other in j, 0 without molecules.
+
+    Not ment for general usage.
+
+    """
+    if molecules is None:
+        return 0
+    first, second = labels[molecules[0]], labels[molecules[1]]
+    return np.count_nonzero(
+        ((first == i) & (second == j)) | ((first == j) & (second == i))
+    )
+
+
+def __best_partner(
+    orientations: np.ndarray,
+    labels: np.ndarray,
+    ii: int,
+    candidates: np.ndarray,
+    angdiff_cutoff: float,
+    angstd_cutoff: float,
+    molecules: tuple | None = None,
+) -> int | None:
+    """Candidate cluster at the water angle from cluster ii, both ways, closest to it.
+
+    With molecules (rows of their first and second hydrogens), the one holding
+    the other hydrogen of most molecules of ii first. None if there is none.
+    Not ment for general usage.
+
+    """
+    best, best_key = None, (0, np.inf)
+    for jj in candidates[candidates != ii]:
+        angsij = __angles_to_mean_direction(
+            orientations[labels == jj], orientations[labels == ii], True
+        )
+        angsji = __angles_to_mean_direction(
+            orientations[labels == ii], orientations[labels == jj], True
+        )
+        diff = np.abs(np.mean(angsij) - 104.5) + np.abs(np.mean(angsji) - 104.5)
+        key = (-__shared(labels, molecules, ii, jj), diff)
+        if (
+            np.abs(np.mean(angsij) - 104.5) < angdiff_cutoff
+            and np.std(angsij) < angstd_cutoff
+            and np.abs(np.mean(angsji) - 104.5) < angdiff_cutoff
+            and np.std(angsji) < angstd_cutoff
+            and key < best_key
+        ):
+            best, best_key = jj, key
+    return best
+
+
+def __distinct_waters(
+    orientations: np.ndarray,
+    labels: np.ndarray,
+    pairs: list,
+    molecules: tuple | None,
+    max_angle: float,
+) -> list:
+    """Pairs of clusters, leaving out a water that is already reported.
+
+    Two waters whose mean directions are both within max_angle of each other
+    (either way round) are one water: the one more molecules have is kept
+    (without molecules, the one whose smaller cluster is bigger). Not ment for
+    general usage.
+
+    """
+    cos = np.cos(np.deg2rad(max_angle))
+    unit = {
+        k: __unit(np.mean(orientations[labels == k], axis=0)) for k in np.unique(pairs)
+    }
+
+    def support(pair):
+        sizes = [np.count_nonzero(labels == k) for k in pair]
+        return (-__shared(labels, molecules, *pair), -min(sizes), -sum(sizes))
+
+    kept = []
+    for i, j in sorted(pairs, key=support):
+        if not any(
+            min(unit[i] @ unit[k], unit[j] @ unit[m]) > cos
+            or min(unit[i] @ unit[m], unit[j] @ unit[k]) > cos
+            for k, m in kept
+        ):
+            kept.append([i, j])
+    return kept
+
+
+def __angles_to_mean_direction(
+    orientations: np.ndarray, reference: np.ndarray, normalise: bool = False
+) -> np.ndarray:
+    """Arccos in degrees of orientations dotted with the mean of reference.
+
+    With normalise, the angles between the orientations and the mean direction
+    (90 for a zero mean or a zero orientation).
+    Not ment for general usage.
+
+    """
     mean = np.mean(reference, axis=0)
-    # mean deliberately not normalised: the angle std cutoffs are calibrated on this
+    # FCW and HCW: mean deliberately not normalised, their angle std cutoffs are
+    # calibrated on this; WCW's cutoff is calibrated on true angles
+    if normalise:
+        orientations, mean = __unit(orientations), __unit(mean)
     cos = np.dot(orientations, mean)
     return np.degrees(np.arccos(np.clip(cos, -1.0, 1.0)))
 

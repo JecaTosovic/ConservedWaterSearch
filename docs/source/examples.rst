@@ -73,7 +73,7 @@ Pymol session similar to the following one should be produced:
 Determination of conserved water types from hydrogen orientation data
 ---------------------------------------------------------------------
 
-Given a set of hydrogen orientations, one can classify the water molecule to which the conserved water belongs to based on the proposed scheme:
+Given a set of hydrogen orientations, one can classify the water molecule to which the conserved water belongs to based on the proposed scheme. The array holds the two hydrogen orientations of each water molecule, either in consecutive rows (H1 and H2 of the first molecule, then of the second, ..., as in the files in ``tests/data``) or all H1 orientations followed by the H2 orientations in the same order:
 
 .. code:: python
 

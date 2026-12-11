@@ -160,7 +160,7 @@ class WaterClustering:
         other_waters_hyd_minsamp_pct: float = 0.15,
         nonFCW_angdiff_cutoff: float = 15,
         HCW_angstd_cutoff: float = 17,
-        WCW_angstd_cutoff: float = 20,
+        WCW_angstd_cutoff: float = 22.5,
         weakly_explained: float = 0.7,
         xiFCW: tuple[float] | list[float] = (0.03,),
         xiHCW: tuple[float] | list[float] = (0.05, 0.01),
@@ -248,14 +248,19 @@ class WaterClustering:
             nonFCW_angdiff_cutoff (float, optional): Maximum difference (in
                 deg) between 104.5 and the mean angle of orientations to the
                 mean direction of a hydrogen orientation cluster allowed for
-                HCW and WCW. Defaults to 15.
+                HCW and WCW; also the largest median difference between
+                104.5 and the angle of the two hydrogens of the molecules
+                for a row layout to be used. Defaults to 15.
             HCW_angstd_cutoff (float, optional): Maximum standard deviation
                 (in deg) of the angles of all other orientations to the mean
                 direction of the main hydrogen orientation cluster allowed
-                for HCW. Defaults to 17.
+                for HCW; also the largest spread (rms angle to their mean
+                direction) up to which a cluster is grown, and the angle
+                within which two HCW waters are one. Defaults to 17.
             WCW_angstd_cutoff (float, optional): Maximum standard deviation
-                cutoff for WCW angles to be considered correct water angles.
-                Defaults to 20.
+                cutoff for WCW angles to be considered correct water angles;
+                also the angle within which two WCW waters are one.
+                Defaults to 22.5.
             weakly_explained (float, optional): percentage of explained
                 hydrogen orientations for water to be considered WCW.
                 Defaults to 0.7.
