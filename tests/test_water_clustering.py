@@ -2552,17 +2552,24 @@ def test_files_left_by_a_killed_run_are_replaced(tmp_path, monkeypatch):
     reference = WaterClustering(30)
     reference.multi_stage_reclustering(*data)
     out, dat = _checkpointed_files(tmp_path)
-    left = [Path(f"{name}.tmp") for name in (out, dat)]
-    for path in left:
-        path.write_text("FCW 1 2\n")
     wc = WaterClustering(30, output_file=out, restart_data_file=dat)
-    _run_until_first_checkpoint(monkeypatch, wc.multi_stage_reclustering, *data)
-    assert sorted(os.listdir(tmp_path)) == ["data.dat", "results.dat"]
-    for path in left:
-        path.write_text("FCW 1 2\n")
+    runs = [
+        functools.partial(wc.multi_stage_reclustering, *data),
+        functools.partial(WaterClustering.create_from_files_and_restart, out, dat),
+    ]
+    for run in runs:
+        for name in (out, dat):
+            Path(f"{name}.tmp").write_text("FCW 1 2\n")
+        # stopped once its first checkpoint is written
+        with monkeypatch.context() as m:
+            m.setattr(WaterClustering, "_add_water_solutions", _crash)
+            with pytest.raises(_SimulatedCrashError):
+                run()
+        assert sorted(os.listdir(tmp_path)) == ["data.dat", "results.dat"]
+        assert read_results(out)[0] == []
+        assert Path(dat).read_text().startswith("# waters 0 next FCW 0 digest ")
     restarted = WaterClustering.create_from_files_and_restart(out, dat)
     _assert_same_results(restarted, reference)
-    assert sorted(os.listdir(tmp_path)) == ["data.dat", "results.dat"]
 
 
 @pytest.mark.parametrize("method", _RUN_METHODS)
