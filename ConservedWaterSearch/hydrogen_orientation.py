@@ -434,7 +434,7 @@ def find_half_conserved_orientations(
     and if spread of orientations is sufficiently low. A cluster OPTICS
     labels only in part, the rest as noise or as further clusters, is taken
     whole, as long as its orientations stay within angstd_cutoff (rms angle)
-    of their mean direction. Waters whose other hydrogen's orientations form
+    of their mean direction and form one peak. Waters whose other hydrogen's orientations form
     one peak are one state, reported once at the mean of all of them; two
     peaks with a dip between them are two waters (for waters up to
     angstd_cutoff apart, see :py:func:`find_weakly_conserved_orientations`).
@@ -1062,8 +1062,9 @@ def __whole_xi_clusters(
     out as a cluster, which as further clusters and which as noise, depends on
     the order of the input. A cluster takes in the noise and the other clusters
     of an enclosing xi cluster as long as their orientations spread no more than
-    max_spread degrees (rms angle to their mean direction) and no cluster in it
-    is more than half that from their mean direction (another direction).
+    max_spread degrees (rms angle to their mean direction), no cluster in it is
+    more than half that from their mean direction and none is a peak apart from
+    the others (another direction).
 
     Not ment for general usage.
 
@@ -1076,14 +1077,20 @@ def __whole_xi_clusters(
         clusters = inside[inside != -1]
         if len(inside) > 1:
             part, mean = ordered[start : end + 1], ordered[start : end + 1].mean(0)
+            inner = labels[start : end + 1]
             spread = np.sqrt(np.mean(__angles_to_mean_direction(part, part, True) ** 2))
             offset = max(
-                __angles_to_mean_direction(
-                    mean, part[labels[start : end + 1] == k], True
-                )
+                __angles_to_mean_direction(mean, part[inner == k], True)
                 for k in clusters
             )
-            if spread <= max_spread and offset <= max_spread / 2:
+            if (
+                spread <= max_spread
+                and offset <= max_spread / 2
+                and all(
+                    __one_peak(part[inner == k], part[(inner != k) & (inner != -1)])
+                    for k in clusters[1:]
+                )
+            ):
                 labels[start : end + 1] = clusters[0]
     whole = np.empty_like(labels)
     whole[cc.ordering_] = labels

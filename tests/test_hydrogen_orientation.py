@@ -692,8 +692,19 @@ def test_hcw_growth_without_noise():
         ordering_=np.arange(10),
         cluster_hierarchy_=np.array([[0, 4], [5, 9], [0, 9]]),
     )
-    grown = ho.__dict__["__whole_xi_clusters"](cc, orientations, 17.0)
-    assert grown.tolist() == [0] * 10
+    grow = ho.__dict__["__whole_xi_clusters"]
+    assert grow(cc, orientations, 17.0).tolist() == [0] * 10
+    # two states of 20 scattered 2 deg, 12 deg apart: within half the cutoff of
+    # their mean direction, but two peaks, so not one cluster
+    orientations = np.vstack(
+        [_disc(a, 20, 2.0), _disc(_turned(a, np.array([0, 0, 1.0]), 12), 20, 2.0)]
+    )
+    cc = types.SimpleNamespace(
+        labels_=np.repeat([0, 1], 20),
+        ordering_=np.arange(40),
+        cluster_hierarchy_=np.array([[0, 19], [20, 39], [0, 39]]),
+    )
+    assert grow(cc, orientations, 17.0).tolist() == cc.labels_.tolist()
 
 
 def test_molecule_rows_in_either_layout():
