@@ -2518,7 +2518,9 @@ def test_restart_rejects_files_edited_where_the_check_depends(
 def test_restart_accepts_files_edited_where_the_check_does_not_depend(tmp_path, edit):
     out, dat, wc = _finished_pair(tmp_path)
     Path(out).write_bytes("\n".join(edit(Path(out).read_text().split("\n"))).encode())
-    _assert_same_results(WaterClustering.create_from_files_and_restart(out, dat), wc)
+    restarted = WaterClustering.create_from_files_and_restart(out, dat)
+    _assert_same_results(restarted, wc)
+    assert restarted.normalize_orientations is True
 
 
 def _head(path):
