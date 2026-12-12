@@ -2461,7 +2461,9 @@ def test_files_of_two_runs_with_as_many_waters_are_rejected(tmp_path, monkeypatc
 
 def _finished_pair(tmp_path):
     out, dat = _checkpointed_files(tmp_path)
-    wc = WaterClustering(30, output_file=out, restart_data_file=dat)
+    wc = WaterClustering(
+        30, plotreach=True, plotend=True, output_file=out, restart_data_file=dat
+    )
     wc.multi_stage_reclustering(*_four_sites())
     assert len(wc.water_type) == 8
     return out, dat, wc
@@ -2484,7 +2486,9 @@ def _moved(token):
     [
         # an option the waters depend on, any one water, the water type, the
         # hydrogens; in the data file the scan position, count and check
+        ("results", 0, 0, lambda t: "31"),
         ("results", 6, 0, lambda t: "0.81"),
+        ("results", 20, 1, lambda t: "0.002"),
         ("results", 27, 1, _moved),
         ("results", 31, 2, _moved),
         ("results", -2, 3, _moved),
@@ -2509,7 +2513,17 @@ def test_restart_rejects_files_edited_where_the_check_depends(
     "edit",
     [
         lambda lines: [*lines[:21], "2", "1", *lines[23:]],
-        lambda lines: [*lines[:6], "8e-1", "True ", *lines[8:]],
+        lambda lines: [
+            *lines[:3],
+            "True ",
+            *lines[4:6],
+            "8e-1",
+            "True ",
+            *lines[8:25],
+            "True ",
+            "True ",
+            *lines[27:],
+        ],
         lambda lines: [line + "\r" for line in lines[:-1]] + [""],
         lambda lines: lines[:-1],
     ],
@@ -2520,7 +2534,8 @@ def test_restart_accepts_files_edited_where_the_check_does_not_depend(tmp_path, 
     Path(out).write_bytes("\n".join(edit(Path(out).read_text().split("\n"))).encode())
     restarted = WaterClustering.create_from_files_and_restart(out, dat)
     _assert_same_results(restarted, wc)
-    assert restarted.normalize_orientations is True
+    flags = ("restart_after_find", "normalize_orientations", "plotreach", "plotend")
+    assert [getattr(restarted, flag) for flag in flags] == [True] * 4
 
 
 def _head(path):
@@ -2575,8 +2590,8 @@ def test_restart_of_a_run_given_flags_that_are_not_bools(tmp_path, monkeypatch, 
     restarted = WaterClustering.create_from_files_and_restart(out, dat)
     _assert_same_results(restarted, reference)
     # read back with the meaning they had
-    assert restarted.restart_after_find is restarted.normalize_orientations
-    assert restarted.normalize_orientations is bool(value)
+    flags = ("restart_after_find", "normalize_orientations", "plotreach", "plotend")
+    assert [getattr(restarted, flag) for flag in flags] == [bool(value)] * 4
 
 
 def test_restart_of_an_earlier_pair_stopped_between_its_first_renames(
