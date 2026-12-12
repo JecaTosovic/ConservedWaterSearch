@@ -332,7 +332,8 @@ class WaterClustering:
                 when it starts, also if it finds no water, after each water
                 found and when it ends; when it starts, both files are
                 written before either replaces an existing one, the data
-                file first. The file starts with a comment line,
+                file first, unless a restart saves to the data file it
+                reads. The file starts with a comment line,
                 ``# waters N next TYPE K check D`` or
                 ``# waters N finished check D`` (see
                 :py:meth:`restart_cluster`), so it is never empty. Without
@@ -729,12 +730,17 @@ class WaterClustering:
         restart refuse the pair, while lines 22 to 27 (``njobs`` to
         ``plotend``) can be edited. So after a crash, a restart goes on from
         the last complete checkpoint and ends with the waters of an
-        uninterrupted run, none lost or repeated. Each checkpoint writes both
-        files before either replaces its old one, the data file first, so a
-        run stopped between the two renames of its first checkpoint over the
-        files of another run leaves files a restart rejects. Data files of
-        earlier versions have no such D, and then only N is checked, or no
-        such line: every water read is kept and the scan starts over.
+        uninterrupted run, none lost or repeated. The first checkpoint of a
+        scan writes both files before either replaces its old one, the data
+        file first, or the results file first when a restart saves to the
+        data file it reads; each later one writes the results file, then the
+        data file, and the last one the data file alone. A run stopped
+        between the two renames of its first checkpoint over the files of
+        another run leaves that run's results file with the new data file,
+        which counts no water yet: a restart rejects them, unless lines 1 to
+        21 are the same in both runs, and then goes on as the new run. Data
+        files of earlier versions have no such D, and then only N is checked,
+        or no such line: every water read is kept and the scan starts over.
 
         If ``output_file`` or ``restart_data_file`` is set, it is overwritten
         with all results or the remaining data as clustering proceeds.
@@ -856,7 +862,7 @@ class WaterClustering:
             msg = "partial results file not found"
             raise FileNotFoundError(msg)
         # not self.run(), which would discard the results loaded above
-        self._scan_clustering_params(Odata, H1, H2, start)
+        self._scan_clustering_params(Odata, H1, H2, start, partial_data_file)
 
     def read_and_set_water_clust_options(self, file_name: str) -> None:
         """Reads clustering options from file.
@@ -1171,7 +1177,7 @@ class WaterClustering:
                 )
         return water_clusters
 
-    def _scan_clustering_params(self, Odata, H1=None, H2=None, start=(0, 0)):
+    def _scan_clustering_params(self, Odata, H1=None, H2=None, start=(0, 0), read=None):
         """Scan for waters from ``start``, indices into the water types and grid.
 
         A checkpoint records where an uninterrupted run goes on from, so a
@@ -1179,7 +1185,7 @@ class WaterClustering:
         """
         # the first checkpoint also rewrites the options and re-appends waters
         # loaded by a restart
-        self._save_intermediate_data(Odata, H1, H2, start, True)
+        self._save_intermediate_data(Odata, H1, H2, start, True, read)
         # digests of (orientations, water types) whose analysis found no water;
         # options can change between scans, so each scan starts empty
         self._failed_analyses: set[tuple[bytes, tuple]] = set()
@@ -1780,11 +1786,16 @@ class WaterClustering:
         # -0.0 as 0.0, so + 0.0 makes them one, whichever order they were given in
         return [None if a is None else a[order] + 0.0 for a in data]
 
-    def _save_intermediate_data(self, Oxygen, H1, H2, position, results=False):
+    def _save_intermediate_data(
+        self, Oxygen, H1, H2, position, results=False, read=None
+    ):
         """Save the rows left, and with ``results`` the results file too.
 
         Both files are written before either replaces its earlier one, and the
-        data file goes first: its check rejects any other results file.
+        data file goes first: its check rejects any other results file. Only
+        when it is ``read``, the data file a restart goes on from, the results
+        file goes first: the old data file then still restarts with the new
+        results, also if a version that saved its options otherwise wrote them.
         """
         # the results file's text as it is written; without an output_file, as
         # save_results would write it
@@ -1814,9 +1825,13 @@ class WaterClustering:
                     f.write(text)
 
             files[self.output_file] = write_results
-        with _replacing(*files) as tmp_names:
-            for write, tmp_name in zip(files.values(), tmp_names, strict=True):
-                write(tmp_name)
+        names = list(files)
+        if len(names) == 2 and read is not None:
+            if os.path.realpath(read) == os.path.realpath(self.restart_data_file):
+                names.reverse()
+        with _replacing(*names) as tmp_names:
+            for name, tmp_name in zip(names, tmp_names, strict=True):
+                files[name](tmp_name)
 
     def _check_file_names(self):
         # each file is written under its name with .tmp appended, then renamed

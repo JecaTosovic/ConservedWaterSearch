@@ -2579,6 +2579,41 @@ def test_restart_of_a_run_given_flags_that_are_not_bools(tmp_path, monkeypatch, 
     assert restarted.normalize_orientations is bool(value)
 
 
+def test_restart_of_an_earlier_pair_stopped_between_its_first_renames(
+    tmp_path, monkeypatch
+):
+    # its results file holds a flag given as 1, as earlier versions wrote it, and
+    # its data file counts the waters without a check; a restart writes False
+    data = _four_sites()
+    out, dat = _checkpointed_files(tmp_path)
+    wc = WaterClustering(30, output_file=out, restart_data_file=dat)
+    _run_until_first_checkpoint(monkeypatch, wc.multi_stage_reclustering, *data)
+    lines = Path(out).read_text().split("\n")
+    Path(out).write_text("\n".join([*lines[:3], "1", *lines[4:]]))
+    first, rest = Path(dat).read_text().split("\n", 1)
+    Path(dat).write_text(f"{first.split(' check ')[0]}\n{rest}")
+    copies = [str(tmp_path / name) for name in ("copy.dat", "copy_data.dat")]
+    for name, copied in zip((out, dat), copies, strict=True):
+        shutil.copyfile(name, copied)
+    reference = WaterClustering.create_from_files_and_restart(*copies)
+    replace, renamed = os.replace, []
+
+    def stopping_replace(src, dst):
+        renamed.append(dst)
+        if len(renamed) == 2:
+            raise _SimulatedCrashError
+        replace(src, dst)
+
+    with monkeypatch.context() as m:
+        m.setattr(os, "replace", stopping_replace)
+        with pytest.raises(_SimulatedCrashError):
+            WaterClustering.create_from_files_and_restart(out, dat)
+    # the results file went first, and the data file it reads takes it
+    assert renamed[0] == out
+    restarted = WaterClustering.create_from_files_and_restart(out, dat)
+    _assert_same_results(restarted, reference)
+
+
 @pytest.mark.parametrize("taken_otherwise", ["", " digest 0123456789abcdef"])
 def test_restart_from_data_file_without_check(tmp_path, monkeypatch, taken_otherwise):
     data = _four_sites()
