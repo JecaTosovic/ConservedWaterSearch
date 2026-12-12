@@ -2614,6 +2614,22 @@ def test_restart_of_an_earlier_pair_stopped_between_its_first_renames(
     _assert_same_results(restarted, reference)
 
 
+def test_restart_of_a_run_given_njobs_none_and_bools_for_verbose_and_debug(
+    tmp_path, monkeypatch
+):
+    data = _four_sites()
+    options = {"njobs": None, "verbose": True, "debugO": False, "debugH": False}
+    reference = WaterClustering(30, **options)
+    reference.multi_stage_reclustering(*data)
+    out, dat = _checkpointed_files(tmp_path)
+    wc = WaterClustering(30, output_file=out, restart_data_file=dat, **options)
+    _run_until_first_checkpoint(monkeypatch, wc.multi_stage_reclustering, *data)
+    restarted = WaterClustering.create_from_files_and_restart(out, dat)
+    _assert_same_results(restarted, reference)
+    read = (restarted.njobs, restarted.verbose, restarted.debugO, restarted.debugH)
+    assert read == (None, 1, 0, 0)
+
+
 @pytest.mark.parametrize("taken_otherwise", ["", " digest 0123456789abcdef"])
 def test_restart_from_data_file_without_check(tmp_path, monkeypatch, taken_otherwise):
     data = _four_sites()
