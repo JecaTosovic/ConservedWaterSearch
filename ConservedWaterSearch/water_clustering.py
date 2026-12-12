@@ -746,11 +746,11 @@ class WaterClustering:
         with all results or the remaining data as clustering proceeds.
         Without ``output_file`` the waters found are kept on the instance
         only (:py:meth:`save_results` writes them), so ``restart_data_file``
-        must then not be ``partial_data_file``, which would no longer match
-        ``partial_results_file``. That raises ``ValueError``, as do the file
-        names :py:meth:`__init__` refuses. The options read become the values
-        the run methods use for arguments left as ``None``. If the files are
-        rejected, the instance is left unchanged.
+        must then be neither file this restart reads: the pair read would no
+        longer restart. That raises ``ValueError`` before anything is read or
+        written, as do the file names :py:meth:`__init__` refuses. The options
+        read become the values the run methods use for arguments left as
+        ``None``. If the files are rejected, the instance is left unchanged.
 
         Args:
             partial_data_file (str): File name of the file containing
@@ -760,17 +760,20 @@ class WaterClustering:
                 results with determined water coordinates.
         """
         # without an output_file the data file counts waters no results file holds,
-        # so it must not replace the one this restart goes on from
+        # so it must not replace either file this restart goes on from
+        read = [
+            os.path.realpath(partial_results_file),
+            os.path.realpath(partial_data_file),
+        ]
         if (
             self.output_file is None
             and self.restart_data_file is not None
-            and os.path.realpath(self.restart_data_file)
-            == os.path.realpath(partial_data_file)
+            and os.path.realpath(self.restart_data_file) in read
         ):
             msg = (
-                f"restart_data_file {self.restart_data_file!r} is the data file this"
-                " restart reads and output_file is not set: the waters found would"
-                " be in no results file; set output_file or another restart_data_file"
+                f"restart_data_file {self.restart_data_file!r} is a file this restart"
+                " reads and output_file is not set: the files read would no longer"
+                " restart; set output_file or another restart_data_file"
             )
             raise ValueError(msg)
         self._check_file_names()

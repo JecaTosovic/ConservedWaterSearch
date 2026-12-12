@@ -2656,13 +2656,39 @@ def test_data_file_saved_without_results_file(tmp_path, monkeypatch):
     wc.save_results(saved)
     restarted = WaterClustering.create_from_files_and_restart(saved, other)
     _assert_same_results(restarted, reference)
-    # but not to the data file it reads, which would then match no results file
-    wc = WaterClustering(30, restart_data_file=dat)
+    assert {name: Path(name).read_bytes() for name in files} == files
+
+
+@pytest.mark.parametrize("target", ["data", "results", "relative", "link", "missing"])
+def test_restart_saving_only_a_data_file_over_a_file_it_reads_is_refused(
+    tmp_path, monkeypatch, target
+):
+    out, dat = _checkpointed_files(tmp_path)
+    wc = WaterClustering(30, output_file=out, restart_data_file=dat)
+    _run_until_first_checkpoint(
+        monkeypatch, wc.multi_stage_reclustering, *_four_sites()
+    )
+    monkeypatch.chdir(tmp_path)
+    if target == "link":
+        try:
+            Path("link.dat").symlink_to("data.dat")
+        except (OSError, NotImplementedError):
+            pytest.skip("symlinks not supported")
+    elif target == "missing":
+        # refused before the files are read
+        out, dat = str(tmp_path / "missing.dat"), str(tmp_path / "missing_data.dat")
+    files = {name: path.read_bytes() for name, path in _files(tmp_path)}
+    names = {"results": out, "relative": "data.dat", "link": "link.dat"}
+    wc = WaterClustering(30, restart_data_file=names.get(target, dat))
     before = _state(wc)
-    with pytest.raises(ValueError, match="is the data file this restart reads"):
+    with pytest.raises(ValueError, match="is a file this restart reads"):
         wc.restart_cluster(out, dat)
     _assert_state(wc, before)
-    assert {name: Path(name).read_bytes() for name in files} == files
+    assert {name: path.read_bytes() for name, path in _files(tmp_path)} == files
+
+
+def _files(directory):
+    return sorted((path.name, path) for path in directory.iterdir() if path.is_file())
 
 
 @pytest.mark.parametrize("clash", ["same", "data_tmp", "results_tmp", "link"])
