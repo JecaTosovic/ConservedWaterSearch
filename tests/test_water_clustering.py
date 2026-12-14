@@ -2594,8 +2594,9 @@ def test_restart_of_a_run_given_flags_that_are_not_bools(tmp_path, monkeypatch, 
     assert [getattr(restarted, flag) for flag in flags] == [bool(value)] * 4
 
 
+@pytest.mark.parametrize("named", ["as read", "relative", "through a link"])
 def test_restart_of_an_earlier_pair_stopped_between_its_first_renames(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, named
 ):
     # its results file holds a flag given as 1, as earlier versions wrote it, and
     # its data file counts the waters without a check; a restart writes False
@@ -2611,6 +2612,15 @@ def test_restart_of_an_earlier_pair_stopped_between_its_first_renames(
     for name, copied in zip((out, dat), copies, strict=True):
         shutil.copyfile(name, copied)
     reference = WaterClustering.create_from_files_and_restart(*copies)
+    # the restart saves to the data file it reads, named as given here
+    monkeypatch.chdir(tmp_path)
+    if named == "through a link":
+        try:
+            Path("link.dat").symlink_to("data.dat")
+        except (OSError, NotImplementedError):
+            pytest.skip("symlinks not supported")
+    data_file = {"relative": "data.dat", "through a link": "link.dat"}.get(named, dat)
+    wc = WaterClustering(30, output_file=out, restart_data_file=data_file)
     replace, renamed = os.replace, []
 
     def stopping_replace(src, dst):
@@ -2622,7 +2632,7 @@ def test_restart_of_an_earlier_pair_stopped_between_its_first_renames(
     with monkeypatch.context() as m:
         m.setattr(os, "replace", stopping_replace)
         with pytest.raises(_SimulatedCrashError):
-            WaterClustering.create_from_files_and_restart(out, dat)
+            wc.restart_cluster(out, dat)
     # the results file went first, and the data file it reads takes it
     assert renamed[0] == out
     restarted = WaterClustering.create_from_files_and_restart(out, dat)
