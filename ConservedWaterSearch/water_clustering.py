@@ -742,10 +742,12 @@ class WaterClustering:
         file first, or the results file first when a restart saves to the
         data file it reads; each later one writes the results file, then the
         data file, and the last one the data file alone. A run stopped
-        between the two renames of its first checkpoint over the files of
-        another run leaves that run's results file with the new data file,
-        which counts no water yet: a restart rejects them, unless lines 1 to
-        21 are the same in both runs, and then goes on as the new run. Data
+        between the two renames of its first checkpoint leaves one new file
+        with one old. With the results file renamed first, a restart from them
+        goes on as the stopped run would. With the data file first, over the
+        files of another run, a restart rejects them, unless the new data file
+        counts no water (a fresh run, or a restart that read none) and lines 1
+        to 21 are the same in both runs: it then goes on as the new run. Data
         files of earlier versions have no such D, and then only N is checked,
         or no such line: every water read is kept and the scan starts over.
 
