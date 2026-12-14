@@ -2645,6 +2645,29 @@ def test_restart_of_a_run_given_njobs_none_and_bools_for_verbose_and_debug(
     assert read == (None, 1, 0, 0)
 
 
+def test_njobs_verbose_and_debug_are_saved_as_integers(tmp_path):
+    path = str(tmp_path / "results.dat")
+    WaterClustering(30, njobs=True, verbose=2, debugO=2, debugH=2).save_results(path)
+    assert Path(path).read_text().split("\n")[21:25] == ["1", "2", "2", "2"]
+
+
+@pytest.mark.parametrize(
+    ("lines", "read"),
+    [
+        # as earlier versions saved bools given for them
+        (["True", "True", "False", "False"], (1, 1, 0, 0)),
+        ([" None ", "2", "-1", "0"], (None, 2, -1, 0)),
+    ],
+)
+def test_njobs_verbose_and_debug_lines_are_read_back(tmp_path, lines, read):
+    path = str(tmp_path / "results.dat")
+    WaterClustering(30).save_results(path)
+    text = Path(path).read_text().split("\n")
+    Path(path).write_text("\n".join([*text[:21], *lines, *text[25:]]))
+    wc = WaterClustering.create_from_file(path)
+    assert (wc.njobs, wc.verbose, wc.debugO, wc.debugH) == read
+
+
 @pytest.mark.parametrize("taken_otherwise", ["", " digest 0123456789abcdef"])
 def test_restart_from_data_file_without_check(tmp_path, monkeypatch, taken_otherwise):
     data = _four_sites()

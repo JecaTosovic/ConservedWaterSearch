@@ -117,6 +117,13 @@ _HEADER = re.compile(
 )
 
 
+def _read_count(text):
+    """An integer option line of a results file, which may say True or False."""
+    # earlier versions saved a bool given for verbose, debugO, debugH or njobs
+    text = text.strip()
+    return {"True": 1, "False": 0}[text] if text in ("True", "False") else int(text)
+
+
 def _canonical(token):
     # 0.8, 0.80 and 8e-1 are one value, as are 120 and 120.0
     try:
@@ -905,10 +912,11 @@ class WaterClustering:
                 self.xiFCW = tuple([float(i) for i in lines[18].split(" ")])
                 self.xiHCW = tuple([float(i) for i in lines[19].split(" ")])
                 self.xiWCW = tuple([float(i) for i in lines[20].split(" ")])
-                self.njobs = None if lines[21].strip() == "None" else int(lines[21])
-                self.verbose = int(lines[22])
-                self.debugO = int(lines[23])
-                self.debugH = int(lines[24])
+                njobs = lines[21].strip()
+                self.njobs = None if njobs == "None" else _read_count(njobs)
+                self.verbose = _read_count(lines[22])
+                self.debugO = _read_count(lines[23])
+                self.debugH = _read_count(lines[24])
                 self.plotreach = lines[25].strip() == "True"
                 self.plotend = lines[26].strip() == "True"
             self._given = {
@@ -1556,7 +1564,7 @@ class WaterClustering:
             print(*self.xiFCW, file=f)
             print(*self.xiHCW, file=f)
             print(*self.xiWCW, file=f)
-            print(self.njobs, file=f)
+            print(None if self.njobs is None else int(self.njobs), file=f)
             print(int(self.verbose), file=f)
             print(int(self.debugO), file=f)
             print(int(self.debugH), file=f)
