@@ -751,11 +751,12 @@ class WaterClustering:
 
         If ``output_file`` or ``restart_data_file`` is set, it is overwritten
         with all results or the remaining data as clustering proceeds.
-        Without ``output_file`` the waters found are kept on the instance
-        only (:py:meth:`save_results` writes them), so ``restart_data_file``
-        must then be neither file this restart reads: the pair read would no
-        longer restart. That raises ``ValueError`` before anything is read or
-        written, as do the file names :py:meth:`__init__` refuses. The options
+        ``restart_data_file`` must not be ``partial_results_file``, nor,
+        without ``output_file``, when the waters found are kept on the
+        instance only (:py:meth:`save_results` writes them),
+        ``partial_data_file``: the files read would no longer restart. That
+        raises ``ValueError`` before anything is read or written, as do the
+        file names :py:meth:`__init__` refuses. The options
         read become the values the run methods use for arguments left as
         ``None``. If the files are rejected, the instance is left unchanged.
 
@@ -766,24 +767,23 @@ class WaterClustering:
             partial_results_file (str): File name containing partial
                 results with determined water coordinates.
         """
-        # without an output_file the data file counts waters no results file holds,
-        # so it must not replace either file this restart goes on from
-        read = [
-            os.path.realpath(partial_results_file),
-            os.path.realpath(partial_data_file),
-        ]
+        self._check_file_names()
+        # the data file must not replace the results file this restart goes on
+        # from, nor, without an output_file, the data file: it then counts waters
+        # no results file holds
+        read = [os.path.realpath(partial_results_file)]
+        if self.output_file is None:
+            read.append(os.path.realpath(partial_data_file))
         if (
-            self.output_file is None
-            and self.restart_data_file is not None
+            self.restart_data_file is not None
             and os.path.realpath(self.restart_data_file) in read
         ):
             msg = (
                 f"restart_data_file {self.restart_data_file!r} is a file this restart"
-                " reads and output_file is not set: the files read would no longer"
-                " restart; set output_file or another restart_data_file"
+                " reads, which would then no longer restart; set another"
+                " restart_data_file"
             )
             raise ValueError(msg)
-        self._check_file_names()
         if os.path.isfile(partial_data_file):
             with open(partial_data_file) as f:
                 first = f.readline()

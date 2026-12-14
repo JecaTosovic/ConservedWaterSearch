@@ -2713,8 +2713,20 @@ def test_data_file_saved_without_results_file(tmp_path, monkeypatch):
     assert {name: Path(name).read_bytes() for name in files} == files
 
 
-@pytest.mark.parametrize("target", ["data", "results", "relative", "link", "missing"])
-def test_restart_saving_only_a_data_file_over_a_file_it_reads_is_refused(
+@pytest.mark.parametrize(
+    "target",
+    [
+        "data",
+        "results",
+        "results, with output_file",
+        "relative",
+        "link",
+        "read relative",
+        "read through links",
+        "missing",
+    ],
+)
+def test_restart_saving_its_data_over_a_file_it_reads_is_refused(
     tmp_path, monkeypatch, target
 ):
     out, dat = _checkpointed_files(tmp_path)
@@ -2723,20 +2735,29 @@ def test_restart_saving_only_a_data_file_over_a_file_it_reads_is_refused(
         monkeypatch, wc.multi_stage_reclustering, *_four_sites()
     )
     monkeypatch.chdir(tmp_path)
-    if target == "link":
+    if "link" in target:
         try:
-            Path("link.dat").symlink_to("data.dat")
+            for name in ("results", "data"):
+                Path(f"link_{name}.dat").symlink_to(f"{name}.dat")
         except (OSError, NotImplementedError):
             pytest.skip("symlinks not supported")
-    elif target == "missing":
+    # the files read, as given to restart_cluster
+    read = {
+        "read relative": ("results.dat", "data.dat"),
+        "read through links": ("link_results.dat", "link_data.dat"),
         # refused before the files are read
-        out, dat = str(tmp_path / "missing.dat"), str(tmp_path / "missing_data.dat")
+        "missing": (str(tmp_path / "missing.dat"), str(tmp_path / "missing_data.dat")),
+    }.get(target, (out, dat))
+    names = {"relative": "data.dat", "link": "link_data.dat", "missing": read[1]}
+    wc = WaterClustering(
+        30,
+        output_file=str(tmp_path / "other.dat") if "output_file" in target else None,
+        restart_data_file=out if "results" in target else names.get(target, dat),
+    )
     files = {name: path.read_bytes() for name, path in _files(tmp_path)}
-    names = {"results": out, "relative": "data.dat", "link": "link.dat"}
-    wc = WaterClustering(30, restart_data_file=names.get(target, dat))
     before = _state(wc)
     with pytest.raises(ValueError, match="is a file this restart reads"):
-        wc.restart_cluster(out, dat)
+        wc.restart_cluster(*read)
     _assert_state(wc, before)
     assert {name: path.read_bytes() for name, path in _files(tmp_path)} == files
 
