@@ -2655,10 +2655,18 @@ def test_restart_of_a_run_given_njobs_none_and_bools_for_verbose_and_debug(
     assert read == (None, 1, 0, 0)
 
 
-def test_njobs_verbose_and_debug_are_saved_as_integers(tmp_path):
+@pytest.mark.parametrize(
+    ("given", "saved"),
+    [
+        ((True, 2, 2, 2), ["1", "2", "2", "2"]),
+        ((None, True, True, False), ["None", "1", "1", "0"]),
+    ],
+)
+def test_njobs_verbose_and_debug_are_saved_as_integers(tmp_path, given, saved):
     path = str(tmp_path / "results.dat")
-    WaterClustering(30, njobs=True, verbose=2, debugO=2, debugH=2).save_results(path)
-    assert Path(path).read_text().split("\n")[21:25] == ["1", "2", "2", "2"]
+    options = dict(zip(("njobs", "verbose", "debugO", "debugH"), given, strict=True))
+    WaterClustering(30, **options).save_results(path)
+    assert Path(path).read_text().split("\n")[21:25] == saved
 
 
 @pytest.mark.parametrize(
@@ -2733,6 +2741,7 @@ def test_data_file_saved_without_results_file(tmp_path, monkeypatch):
         "link",
         "read relative",
         "read through links",
+        "results read through a link, with output_file",
         "missing",
     ],
 )
@@ -2755,6 +2764,7 @@ def test_restart_saving_its_data_over_a_file_it_reads_is_refused(
     read = {
         "read relative": ("results.dat", "data.dat"),
         "read through links": ("link_results.dat", "link_data.dat"),
+        "results read through a link, with output_file": ("link_results.dat", dat),
         # refused before the files are read
         "missing": (str(tmp_path / "missing.dat"), str(tmp_path / "missing_data.dat")),
     }.get(target, (out, dat))
