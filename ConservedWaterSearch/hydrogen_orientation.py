@@ -584,32 +584,60 @@ def find_half_conserved_orientations(
                     angstd_cutoff,
                 )
                 main = __unit(np.mean(orientations[labels == bestcand], axis=0))
-                # waters whose other hydrogen is one direction (as the main one)
-                # and stands out on the cone; with none the other hydrogen moves
-                # freely around the first: one water whose second hydrogen is the
-                # first (an umbrella)
-                peaks = []
+                # states: waters whose other hydrogen is one direction (as the
+                # main one) of 5 or more orientations (more than two standard
+                # errors of their count), each with a window of azimuth on the
+                # cone; when the windows do not overlap and fewer than 15% of the
+                # other orientations lie outside them, none are diffuse and each
+                # state is a water
+                others = orientations[labels != bestcand]
+                states, centres, widths = [], [], []
+                inside = np.zeros(len(others), dtype=bool)
                 for w in waters:
                     second = orientations[np.isin(labels, w[1])]
                     spread = __spread(second)
-                    # a state with a dip between it and this one is a peak of its
-                    # own, not what lies beside this one
-                    apart = [
-                        k
-                        for v in waters
-                        if v is not w
-                        and __spread(orientations[np.isin(labels, v[1])])
-                        <= angstd_cutoff
-                        and not __one_peak(second, orientations[np.isin(labels, v[1])])
-                        for k in v[1]
-                    ]
-                    beside = orientations[
-                        (labels != bestcand) & ~np.isin(labels, apart)
-                    ]
-                    if spread < 104.5 / 2 and __is_peak(
-                        beside, second.mean(0), main, max(angstd_cutoff, spread)
-                    ):
-                        peaks.append(w)
+                    if spread < 104.5 / 2 and len(second) > 4:
+                        states.append(w)
+                        centres.append(second.mean(0))
+                        widths.append(max(angstd_cutoff, spread))
+                        inside |= (
+                            np.abs(__azimuths(others, centres[-1], main)) < widths[-1]
+                        )
+                separate = all(
+                    abs(__azimuths(centres[j], centres[i], main))
+                    >= widths[i] + widths[j]
+                    for i in range(len(states))
+                    for j in range(i + 1, len(states))
+                )
+                peaks = states
+                if not states or not separate or (~inside).sum() >= 0.15 * len(others):
+                    # some are diffuse: the waters that stand out on the cone;
+                    # with none the other hydrogen moves freely around the first:
+                    # one water whose second hydrogen is the first (an umbrella)
+                    peaks = []
+                    for w in waters:
+                        second = orientations[np.isin(labels, w[1])]
+                        spread = __spread(second)
+                        # a state with a dip between it and this one is a peak
+                        # of its own, not what lies beside this one
+                        apart = [
+                            k
+                            for v in waters
+                            if v is not w
+                            and __spread(orientations[np.isin(labels, v[1])])
+                            <= angstd_cutoff
+                            and not __one_peak(
+                                second, orientations[np.isin(labels, v[1])]
+                            )
+                            for k in v[1]
+                        ]
+                        beside = orientations[
+                            (labels != bestcand) & ~np.isin(labels, apart)
+                        ]
+                        if spread < 104.5 / 2 and __is_peak(
+                            beside, second.mean(0), main, max(angstd_cutoff, spread)
+                        ):
+                            peaks.append(w)
                 for i, j in peaks or [([bestcand], [bestcand])]:
                     if verbose > 0:
                         print("half conserved found", i, j)
@@ -1327,6 +1355,19 @@ def __distinct_waters(
     return sorted(waters, key=support)
 
 
+def __azimuths(
+    orientations: np.ndarray, direction: np.ndarray, axis: np.ndarray
+) -> np.ndarray:
+    """Azimuths (deg) of orientations around axis, direction at zero.
+
+    Not ment for general usage.
+
+    """
+    orientations, direction = __unit(orientations), __unit(direction)
+    x = direction - (direction @ axis) * axis
+    return np.degrees(np.arctan2(orientations @ np.cross(axis, x), orientations @ x))
+
+
 def __is_peak(
     others: np.ndarray, direction: np.ndarray, axis: np.ndarray, width: float
 ) -> bool:
@@ -1340,9 +1381,7 @@ def __is_peak(
     needs 7 orientations. Not ment for general usage.
 
     """
-    others, direction = __unit(others), __unit(direction)
-    x = direction - (direction @ axis) * axis
-    azimuth = np.degrees(np.arctan2(others @ np.cross(axis, x), others @ x))
+    azimuth = __azimuths(others, direction, axis)
     near = np.count_nonzero(np.abs(azimuth) < width)
     beside = max(
         np.count_nonzero((s * azimuth >= width) & (s * azimuth < 3 * width))

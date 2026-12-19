@@ -1368,3 +1368,85 @@ def test_a_cluster_with_a_dip_inside_is_two_hcw_waters(apart, sd, seed):
     )
     assert [r[2] for r in res] == ["HCW"] * 2
     assert max(min(_angle(r[1], d) for d in states) for r in res) < 1
+
+
+def _states_on_the_cone(sizes, azimuths, sd):
+    """H1 about A_DIR and H2 in states at azimuths on its cone, sizes each."""
+    h1 = _disc(A_DIR, sum(sizes), sd)
+    h2 = np.vstack(
+        [_disc(_along(a), m, sd) for a, m in zip(azimuths, sizes, strict=True)]
+    )
+    return h1, h2
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2, 3])
+@pytest.mark.parametrize(
+    ("sizes", "azimuths", "sd"),
+    [
+        ((5, 10, 15), (0, 120, 240), 5.0),
+        ((8, 7, 8, 7), (0, 90, 180, 270), 6.0),
+        ((15, 15, 15, 15), (0, 90, 180, 270), 6.0),
+        ((6, 12, 18, 24), (0, 90, 180, 270), 5.0),
+    ],
+)
+def test_small_tight_states_on_the_cone_are_waters(sizes, azimuths, sd, seed):
+    # every second hydrogen in a tight state, nothing diffuse: each state is a
+    # water, however few molecules it holds (5 or more)
+    h1, h2 = _states_on_the_cone(sizes, azimuths, sd)
+    states = [_along(a) for a in azimuths]
+    res = ConservedWaterSearch.hydrogen_orientation.hydrogen_orientation_analysis(
+        _molecules_in_order(h1, h2, seed)
+    )
+    assert [r[2] for r in res] == ["HCW"] * len(sizes)
+    assert sorted(
+        min(range(len(states)), key=lambda j: _angle(r[1], states[j])) for r in res
+    ) == list(range(len(states)))
+
+
+@pytest.mark.parametrize(("diffuse", "n_waters"), [(11, 3), (12, 2)])
+def test_tight_states_only_while_under_15_percent_lie_outside(
+    monkeypatch, diffuse, n_waters
+):
+    # second hydrogen: states of 30, 30 and 5 identical orientations 120 deg
+    # of azimuth apart, and diffuse ones in the three gaps between them, out of
+    # any cluster; 11 of 76 (14.5%) lie outside the states' windows: all three
+    # states are waters; 12 of 77 (15.6%): some are diffuse, and the state of 5
+    # is no peak
+    sizes, azimuths = (30, 30, 5), (0, 120, 240)
+    rest = [_along(60 + 120 * (i % 3) + 25 * (i // 3 % 3 - 1)) for i in range(diffuse)]
+    h2 = np.vstack(
+        [np.tile(_along(a), (m, 1)) for a, m in zip(azimuths, sizes, strict=True)]
+        + [rest]
+    )
+    h1 = _disc(A_DIR, len(h2), 1.0)
+    labels = np.r_[np.zeros(len(h1)), np.repeat([1, 2, 3], sizes), -np.ones(diffuse)]
+    res = _half_conserved_with_labels(
+        monkeypatch, np.vstack([h1, h2]), labels.astype(int)
+    )
+    assert len(res) == n_waters
+    assert not _is_umbrella(res)
+
+
+@pytest.mark.parametrize(("small", "n_waters"), [(5, 3), (4, 2)])
+def test_a_state_holds_5_or_more_orientations(monkeypatch, small, n_waters):
+    # second hydrogen in tight states of 30, 30 and small identical orientations,
+    # nothing diffuse: a state of 5 is a water, 4 are too few
+    sizes, azimuths = (30, 30, small), (0, 120, 240)
+    h2 = np.vstack(
+        [np.tile(_along(a), (m, 1)) for a, m in zip(azimuths, sizes, strict=True)]
+    )
+    h1 = _disc(A_DIR, len(h2), 1.0)
+    labels = np.r_[np.zeros(len(h1)), np.repeat([1, 2, 3], sizes)].astype(int)
+    res = _half_conserved_with_labels(monkeypatch, np.vstack([h1, h2]), labels)
+    assert len(res) == n_waters
+
+
+def test_pieces_of_an_arc_are_no_states(monkeypatch):
+    # second hydrogen evenly over 120 deg of azimuth, cut in four tight pieces 30
+    # deg apart: their windows overlap, so they are no separate states, and with
+    # no piece standing out the second hydrogen moves freely (an umbrella)
+    h2 = np.array([_along(a) for a in np.linspace(-60, 60, 100, endpoint=False)])
+    h1 = _disc(A_DIR, 100, 1.0)
+    labels = np.r_[np.zeros(100), np.repeat([1, 2, 3, 4], 25)].astype(int)
+    res = _half_conserved_with_labels(monkeypatch, np.vstack([h1, h2]), labels)
+    assert _is_umbrella(res)
