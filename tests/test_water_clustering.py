@@ -2706,6 +2706,7 @@ _WRITTEN_OTHERWISE = {
     "blank lines above": lambda text: "\n \n" + text,
     "spaces before the first line": lambda text: "  " + text,
     "space and byte order mark": lambda text: " \ufeff" + text,
+    "other spaces first": lambda text: "\xa0\f\v" + text,
     "note above the first line": lambda text: "# my note\n#\n\n" + text,
     "indented comment under the header": lambda text: re.sub(
         "\n([^#])", "\n  # my note\n\\1", text, count=1

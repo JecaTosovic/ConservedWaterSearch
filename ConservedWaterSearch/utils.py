@@ -69,14 +69,16 @@ def _append_new_result(
 # start of its second, which only a checkpoint has
 _CHECKPOINT = "# ConservedWaterSearch checkpoint"
 _COUNTS = re.compile(r"#\s*waters\s+\d+\s+rows\s+\d+\s+(?:next|finished)")
+# what an editor may put before a line: spaces of any kind, a byte order mark
+_BEFORE = re.compile(r"^[\s\ufeff]+")
 
 
 def _leading_lines(lines):
     """The blank and comment lines ``lines`` start with, and the line after them."""
     leading = []
     for line in lines:
-        text = line.lstrip(" \t\ufeff")
-        if text.strip() and not text.startswith("#"):
+        text = _BEFORE.sub("", line)
+        if text and not text.startswith("#"):
             return leading, line
         leading.append(line)
     return leading, ""
@@ -90,7 +92,7 @@ def _checkpoint_start(leading):
     checkpoint all the same: one that counts its waters and rows, or the first
     line cut short where the file ends. None if the file is no checkpoint.
     """
-    lines = [line.lstrip(" \t\ufeff").rstrip("\n") for line in leading]
+    lines = [_BEFORE.sub("", line).rstrip("\n") for line in leading]
     if _CHECKPOINT in lines:
         return lines.index(_CHECKPOINT)
     found = [line for line in lines if _COUNTS.match(line)]
