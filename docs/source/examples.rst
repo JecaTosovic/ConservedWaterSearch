@@ -130,21 +130,27 @@ A results file starts with the options of its run. :py:meth:`~ConservedWaterSear
 Migrating from version 0.5.1 or earlier
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Every option is now given to :code:`WaterClustering`, and :code:`run` starts every procedure. Old calls and their new form:
+Every option is now given to :code:`WaterClustering`, and :code:`run` starts every procedure. Old calls and their new form, with :code:`n` for :code:`nsnaps`:
 
 - :code:`wc.multi_stage_reclustering(O, H1, H2)` becomes :code:`wc.run(O, H1, H2)`, MSRC being the default.
 - :code:`wc.quick_multi_stage_reclustering(O, H1, H2)` becomes :code:`clustering_procedure="QMSRC"` given to :code:`WaterClustering`, then :code:`wc.run(O, H1, H2)`.
 - :code:`wc.single_clustering(O, H1, H2)` becomes :code:`clustering_procedure="SC"` given to :code:`WaterClustering`, then :code:`wc.run(O, H1, H2)`.
+- The run methods and :code:`run` clustered with OPTICS unless told otherwise, and now use HDBSCAN: give :code:`clustering_algorithm="OPTICS"` to :code:`WaterClustering` for the old default.
 - :code:`wc.run(O, H1, H2)` ran QMSRC by default, and now runs MSRC: give :code:`clustering_procedure="QMSRC"` for the old run.
+- The keywords of :code:`run` were :code:`oxygen_positions`, :code:`hydrogen1_positions` and :code:`hydrogen2_positions`; the last two are now :code:`hydrogen1_orientations` and :code:`hydrogen2_orientations`.
 - :code:`restart_after_found=True` becomes :code:`clustering_procedure="MSRC"`, and :code:`restart_after_found=False` becomes :code:`clustering_procedure="QMSRC"`.
+- :code:`wc.restart_after_find = True` (or :code:`False`) becomes :code:`wc.clustering_procedure = "MSRC"` (or :code:`"QMSRC"`).
+- The run methods replaced the :code:`clustering_algorithm`, :code:`water_types_to_find`, :code:`min_samples` and :code:`xis` given to :code:`WaterClustering` with their own arguments or defaults; :code:`run` uses those given to :code:`WaterClustering`.
 - :code:`clustering_algorithm=...` and :code:`xis=...` given to a run method are given to :code:`WaterClustering` instead.
 - :code:`whichH=...` becomes :code:`water_types_to_find=...`.
-- :code:`minsamp=m` becomes :code:`min_samples=m`.
-- :code:`xi=x` becomes :code:`xis=x`.
-- :code:`lower_minsamp_pct=p` becomes :code:`min_samples={round(m) for m in np.linspace(nsnaps, max(int(nsnaps * p), 2), 30)}`.
-- :code:`lower_minsamp_pct=p, every_minsamp=s` becomes :code:`min_samples=[m for m in range(int(nsnaps * p), nsnaps + 1, s) if m >= 2]` (:code:`p` was 0.25 unless given).
-- :code:`wc.restart_cluster(results_file, data_file)` and :code:`WaterClustering.create_from_files_and_restart(results_file, data_file)` become :code:`wc = WaterClustering.restart(data_file, results_file)`, the data file first.
+- :code:`minsamp=m` becomes :code:`min_samples=m`, and :code:`xi=x` becomes :code:`xis=x`.
+- MSRC and QMSRC now scan at most 30 values of :code:`min_samples` by default. Version 0.5.1 scanned every integer from :code:`n` down to a quarter of it, which :code:`min_samples=range(max(int(n * 0.25), 2), n + 1)` gives.
+- :code:`lower_minsamp_pct=p` becomes :code:`min_samples=range(max(int(n * p), 2), n + 1)`.
+- :code:`lower_minsamp_pct=p, every_minsamp=s` becomes :code:`min_samples=[m for m in range(int(n * p), n + 1, s) if m >= 2]` (:code:`p` was 0.25 unless given); values below 2, which OPTICS refuses, are left out.
+- In development versions after 0.5.1, :code:`single_clustering` on an instance given several :code:`min_samples` or xis scanned them all: give the same values with :code:`clustering_procedure="QMSRC"`, as SC takes one of each.
+- :code:`wc.restart_cluster(results_file, data_file)` and :code:`WaterClustering.create_from_files_and_restart(results_file, data_file)` become :code:`wc = WaterClustering.restart(data_file, results_file)`, the data file first. The restart keeps saving to both files.
 - :code:`wc.read_and_set_water_clust_options(results_file)` becomes :code:`wc = WaterClustering.create_from_file(results_file)`.
+- :code:`restart` and :code:`create_from_file` are classmethods that return a new instance, so use what they return: :code:`wc.restart(data_file, results_file)` without :code:`wc = ...` leaves :code:`wc` as it was.
 
 
 Determination of conserved water types from hydrogen orientation data
