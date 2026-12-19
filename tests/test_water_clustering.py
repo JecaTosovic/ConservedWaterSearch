@@ -831,6 +831,7 @@ _UNWRITABLE = {
     "read-only": "is not writable",
     "in a read-only directory": "is not writable",
     "read-only directory": "is not writable",
+    "a read-only file as its .tmp": "is not writable",
 }
 
 
@@ -860,6 +861,9 @@ def test_results_file_that_cannot_be_written_is_refused_first(
     elif failure == "read-only":
         bad.write_text("old\n")
         bad.chmod(0o444)
+    elif failure == "a read-only file as its .tmp":
+        (tmp_path / "bad.dat.tmp").write_text("")
+        (tmp_path / "bad.dat.tmp").chmod(0o444)
     else:
         bad = tmp_path / "locked" / "bad.dat"
         bad.parent.mkdir()

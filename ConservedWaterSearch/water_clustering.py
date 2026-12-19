@@ -81,9 +81,10 @@ def _writable(file_name):
         msg = f"{file_name}.tmp is a directory"
         raise IsADirectoryError(msg)
     # os.replace and os.remove only need a writable directory, so would bypass this
-    if os.path.exists(file_name) and not os.access(file_name, os.W_OK):
-        msg = f"{file_name} is not writable"
-        raise PermissionError(msg)
+    for name in (file_name, f"{file_name}.tmp"):
+        if os.path.exists(name) and not os.access(name, os.W_OK):
+            msg = f"{name} is not writable"
+            raise PermissionError(msg)
     if os.path.isdir(file_name):
         msg = f"{file_name} is a directory"
         raise IsADirectoryError(msg)
