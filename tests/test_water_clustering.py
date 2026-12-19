@@ -2696,6 +2696,8 @@ _WRITTEN_OTHERWISE = {
     "byte order mark": lambda text: "\ufeff" + text,
     "blank lines above": lambda text: "\n \n" + text,
     "spaces before the first line": lambda text: "  " + text,
+    "space and byte order mark": lambda text: " \ufeff" + text,
+    "note above the first line": lambda text: "# my note\n#\n\n" + text,
     "spaces after the counts": lambda text: re.sub(
         "(# waters .*)\n", "\\1 \t \n", text, count=1
     ),
@@ -2725,6 +2727,12 @@ def _option(k, value):
 
     return edit
 
+
+# its first line changed, as the error says it
+_CHANGED = (
+    "its line '# ConservedWaterSearch checkpoint' is missing or changed above"
+    " '# waters 1 rows "
+)
 
 # what is wrong with a damaged checkpoint, as the error says it
 _DAMAGED = {
@@ -2758,23 +2766,23 @@ _DAMAGED = {
     ),
     "marker with a trailing space": (
         lambda text: text.replace("checkpoint\n", "checkpoint \n", 1),
-        "it starts with '# ConservedWaterSearch checkpoint ', not",
+        _CHANGED,
     ),
     "marker in other case": (
         lambda text: text.replace("ConservedWaterSearch", "conservedwatersearch", 1),
-        "it starts with '# conservedwatersearch checkpoint', not",
+        _CHANGED,
     ),
     "marker without its space": (
         lambda text: text.replace("# ", "#", 1),
-        "it starts with '#ConservedWaterSearch checkpoint', not",
+        _CHANGED,
     ),
     "marker with text added": (
         lambda text: text.replace("checkpoint\n", "checkpoint 2\n", 1),
-        "it starts with '# ConservedWaterSearch checkpoint 2', not",
+        _CHANGED,
     ),
     "cut short in its first line": (
         lambda text: text[:9],
-        "it starts with '# Conserv', not",
+        "it ends in '# Conserv', its first line '# ConservedWaterSearch checkpoint'",
     ),
     "rows not counted": (
         lambda text: re.sub(" rows [0-9]+", "", text, count=1),
@@ -2811,7 +2819,16 @@ def test_restart_says_what_is_wrong_with_a_damaged_checkpoint(
         WaterClustering(30).restart_cluster(out, dat)
 
 
-@pytest.mark.parametrize("edit", ["byte order mark", "blank lines above", None])
+@pytest.mark.parametrize(
+    "edit",
+    [
+        "byte order mark",
+        "blank lines above",
+        "space and byte order mark",
+        "note above the first line",
+        None,
+    ],
+)
 def test_a_checkpoint_is_no_results_file(tmp_path, monkeypatch, edit):
     _, dat, _ = _mid_run_checkpoint(tmp_path, monkeypatch)
     if edit is not None:
@@ -2848,6 +2865,8 @@ def test_checkpoint_cut_in_its_first_line_is_no_data_file(tmp_path, monkeypatch,
         "# a\n  # b\n",
         "#\n#\n#\n",
         "# Conserved waters of run 7\n# more\n",
+        "# ConservedWaterSearch checkpoints of run 7\n",
+        "# conserved water search checkpoint data, run 7\n",
     ],
 )
 @pytest.mark.parametrize("header", ["none", "development"])
@@ -2930,6 +2949,50 @@ def test_errors_of_a_restarted_scan_are_not_relabelled(tmp_path, monkeypatch):
     monkeypatch.setattr(WaterClustering, "_analyze_oxygen_clustering", failing)
     with pytest.raises(ValueError, match=r"^from the clustering$"):
         WaterClustering(30).restart_cluster(out, dat)
+
+
+# a checkpoint whose first line was deleted or changed
+_FIRST_LINE_CHANGED = {
+    "deleted": lambda text: text.split("\n", 1)[1],
+    "under a note, deleted": lambda text: "# my note\n" + text.split("\n", 1)[1],
+    "a letter changed": lambda text: text.replace("Search", "Seerch", 1),
+    "cut to its first word": lambda text: text.replace(" checkpoint\n", "\n", 1),
+    "only its #": lambda text: "#\n" + text.split("\n", 1)[1],
+}
+
+
+@pytest.mark.parametrize("edit", _FIRST_LINE_CHANGED)
+def test_checkpoint_with_its_first_line_changed_is_no_data_file(
+    tmp_path, monkeypatch, edit
+):
+    # refused, also beside a results file, which it would else be restarted
+    # from as the data file of an earlier version
+    out, dat, _ = _mid_run_checkpoint(tmp_path, monkeypatch)
+    WaterClustering(30).save_results(out)
+    Path(dat).write_text(_FIRST_LINE_CHANGED[edit](Path(dat).read_text()))
+    match = (
+        f"^cannot restart from {re.escape(dat)}: its line '# ConservedWaterSearch"
+        " checkpoint' is missing or changed above '# waters 1 rows "
+    )
+    with pytest.raises(ValueError, match=match):
+        WaterClustering(30).restart_cluster(out, dat)
+    with pytest.raises(ValueError, match="is a checkpoint, not a results file"):
+        read_results(dat)
+
+
+def test_restart_from_a_data_file_named_as_compressed(tmp_path, monkeypatch):
+    # its rows are read as the text it is, from the one handle its header is read
+    # from, not by numpy from its name, which would take it as gzip
+    data = _four_sites()
+    reference = WaterClustering(30)
+    reference.multi_stage_reclustering(*data)
+    out, dat = str(tmp_path / "results.dat"), str(tmp_path / "data.dat.gz")
+    wc = WaterClustering(30, output_file=out, restart_data_file=dat)
+    _run_until_first_checkpoint(monkeypatch, wc.multi_stage_reclustering, *data)
+    assert _head(dat) == _MARKER
+    _assert_same_results(
+        WaterClustering.create_from_files_and_restart(out, dat), reference
+    )
 
 
 def _head(path):

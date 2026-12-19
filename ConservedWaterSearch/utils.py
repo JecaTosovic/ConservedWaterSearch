@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import contextlib
 import io
+import itertools
 import os
 import platform
+import re
 import warnings
 from typing import Any
 
@@ -63,22 +65,39 @@ def _append_new_result(
             print(water_type, *waterO, file=f)
 
 
-# the first line of a checkpoint (see WaterClustering.restart_cluster)
+# the first line of a checkpoint (see WaterClustering.restart_cluster), and the
+# start of its second, which only a checkpoint has
 _CHECKPOINT = "# ConservedWaterSearch checkpoint"
+_COUNTS = re.compile(r"#\s*waters\s+\d+\s+rows\s+\d+\s+(?:next|finished)")
 
 
-def _is_checkpoint_line(line, whole=True):
-    """Whether ``line``, a file's first that is not blank, is a checkpoint's.
+def _leading_lines(lines):
+    """The blank and comment lines ``lines`` start with, and the line after them."""
+    leading = []
+    for line in lines:
+        text = line.lstrip(" \t\ufeff")
+        if text.strip() and not text.startswith("#"):
+            return leading, line
+        leading.append(line)
+    return leading, ""
 
-    Also when edited (other case or spacing, a byte order mark, text added)
-    or, if the file ends in it (not ``whole``), cut short.
+
+def _checkpoint_start(leading):
+    """Where a checkpoint starts in ``leading``, the lines a file starts with.
+
+    The index of the line "# ConservedWaterSearch checkpoint" among them; or,
+    when that line is missing or changed, the line that shows the file is a
+    checkpoint all the same: one that counts its waters and rows, or the first
+    line cut short where the file ends. None if the file is no checkpoint.
     """
-    line = line.lstrip("\ufeff").rstrip("\n")
-    if "".join(line.casefold().replace("#", " ").split()).startswith(
-        "".join(_CHECKPOINT.casefold().replace("#", " ").split())
-    ):
-        return True
-    return not whole and line != "" and _CHECKPOINT.startswith(line)
+    lines = [line.lstrip(" \t\ufeff").rstrip("\n") for line in leading]
+    if _CHECKPOINT in lines:
+        return lines.index(_CHECKPOINT)
+    found = [line for line in lines if _COUNTS.match(line)]
+    cut = [line for line in lines if line.strip()]
+    if not found and cut and cut == lines[-1:] and not leading[-1].endswith("\n"):
+        found = [line for line in cut if _CHECKPOINT.startswith(line)]
+    return found[0] if found else None
 
 
 def read_results(
@@ -110,23 +129,21 @@ def read_results(
     """
     stream = isinstance(fname, io.TextIOBase)
     with contextlib.nullcontext(fname) if stream else open(fname) as f:
+        leading, line = _leading_lines(f)
+        if _checkpoint_start(leading) is not None:
+            msg = f"{fname} is a checkpoint, not a results file"
+            raise ValueError(msg)
+        lines = itertools.chain(leading, [line] if line else [], f)
         # skip the 27 lines of clustering options
-        first = True
         for _ in range(27):
-            line = next(f, None)
-            if line is None:
+            if next(lines, None) is None:
                 msg = f"{fname} is not a results file: fewer than 27 option lines"
                 raise ValueError(msg)
-            if first and line.strip():
-                first = False
-                if _is_checkpoint_line(line):
-                    msg = f"{fname} is a checkpoint, not a results file"
-                    raise ValueError(msg)
         water_type = []
         waterO = []
         waterH1 = []
         waterH2 = []
-        for line_read in f:
+        for line_read in lines:
             line = line_read.split()
             water_type.append(line[0])
             waterO.append(np.asarray([float(line[1]), float(line[2]), float(line[3])]))
