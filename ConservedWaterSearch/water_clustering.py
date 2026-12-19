@@ -211,9 +211,9 @@ class WaterClustering:
 
         The input parameters determine the options for oxygen clustering and
         hydrogen orientation analysis if applicable. Sequences given are
-        copied, so changing them afterwards changes nothing; options set on
+        copied, so changing them afterwards changes nothing. Options set on
         the instance, such as ``clustering_procedure``, are used by the next
-        run as they are, without the checks made here.
+        run, which checks them as the constructor does.
 
         Args:
             nsnaps (int): Number of trajectory snapshots related to
@@ -353,18 +353,13 @@ class WaterClustering:
         if nsnaps <= 0:
             msg = f"nsnaps must be positive, got {nsnaps}"
             raise ValueError(msg)
-        if clustering_procedure not in ("MSRC", "QMSRC", "SC"):
-            msg = (
-                'clustering_procedure must be "MSRC", "QMSRC" or "SC",'
-                f" got {clustering_procedure!r}"
-            )
-            raise ValueError(msg)
         single = clustering_procedure == "SC"
         self.nsnaps: int = int(nsnaps)
         self.clustering_algorithm = clustering_algorithm
         self.clustering_procedure = clustering_procedure
+        self.water_types_to_find = water_types_to_find
         if min_samples is not None:
-            self.min_samples = self._check_min_samples(min_samples)
+            self.min_samples = min_samples
         elif self.nsnaps < 2:
             # none of 2 or more, which OPTICS needs; nsnaps=1 is also the
             # placeholder create_from_file and restart read options into
@@ -381,17 +376,8 @@ class WaterClustering:
             lowest = max(int(self.nsnaps * 0.25), 2)
             spread = np.linspace(self.nsnaps, lowest, 30).round()
             self.min_samples = sorted({int(i) for i in spread}, reverse=True)
-        if xis is None:
-            xis = (0.05,) if single else _DEFAULT_XIS
-        self.water_types_to_find, self.xis = self._check_options(
-            clustering_algorithm, water_types_to_find, xis
-        )
-        if single and max(len(self.min_samples), len(self.xis)) > 1:
-            msg = (
-                "SC takes one min_samples and one xi, got"
-                f" min_samples={self.min_samples} and xis={self.xis}"
-            )
-            raise ValueError(msg)
+        self.xis = ((0.05,) if single else _DEFAULT_XIS) if xis is None else xis
+        self._check_settings()
         self.normalize_orientations: bool = normalize_orientations
         self.numbpct_oxygen = numbpct_oxygen
         self.numbpct_hyd_orient_analysis = numbpct_hyd_orient_analysis
@@ -439,8 +425,9 @@ class WaterClustering:
         """Find conserved waters with the options of the instance.
 
         The results of an earlier run are discarded; those of this one are
-        in :py:attr:`water_clusters`. The data, file names and GPU options
-        are checked first, so a run rejected for them changes nothing.
+        in :py:attr:`water_clusters`. The options on the instance (as
+        :py:meth:`__init__` checks them), the data, the file names and the GPU
+        options are checked first, so a run rejected for them changes nothing.
 
         Args:
             oxygen_positions (np.ndarray): Oxygen coordinates, shape (N, 3),
@@ -455,6 +442,7 @@ class WaterClustering:
                 of each molecule's second hydrogen, as
                 ``hydrogen1_orientations``. Defaults to None.
         """
+        self._check_settings()
         self._check_file_names()
         data = self._check_data(
             oxygen_positions, hydrogen1_orientations, hydrogen2_orientations
@@ -496,6 +484,10 @@ class WaterClustering:
         cls, restart_data_file: str, output_file: str | None = None
     ) -> WaterClustering:
         """Go on with a run from its checkpoint, and return the instance.
+
+        It is a classmethod that returns a new instance, so use what it
+        returns, ``wc = WaterClustering.restart(restart_data_file)``; called
+        on an instance, it leaves that instance as it was.
 
         ``restart_data_file`` is the checkpoint a run saves to its
         ``restart_data_file``: the rows left to cluster, under comment lines
@@ -582,6 +574,13 @@ class WaterClustering:
                 f" {'# ' + _MARKER!r}, so it is read as the data file of an"
                 " earlier version, without the options and waters"
             )
+            if partial_results_file is None:
+                msg = (
+                    f"{partial_data_file} is the data file of an earlier version (it"
+                    f" does not start with {'# ' + _MARKER!r}), which holds no"
+                    " options or waters: output_file must name the results file"
+                    " of its run"
+                )
             raise FileNotFoundError(msg)
         else:
             # data files of earlier versions hold only the rows
@@ -735,14 +734,18 @@ class WaterClustering:
 
         The options are those the run that saved the file had, its
         ``clustering_procedure`` derived from them (see :py:meth:`__init__`),
-        and :py:meth:`run` starts a run with them. No ``output_file`` or
-        ``restart_data_file`` is set.
-        It reads a results file, not a checkpoint, which raises
-        ``ValueError``.
+        checked as the constructor checks them, and :py:meth:`run` starts a
+        run with them. No ``output_file`` or ``restart_data_file`` is set. A
+        checkpoint is no results file, and raises ``ValueError``.
+
+        It is a classmethod that returns a new instance, so use what it
+        returns, ``wc = WaterClustering.create_from_file(file_name)``;
+        called on an instance, it leaves that instance as it was.
 
         Args:
-            file_name (str): Results file, or a checkpoint's results file,
-                from which the options are read.
+            file_name (str): A results file, as :py:meth:`save_results` or a
+                run's ``output_file`` writes it, from which the options are
+                read.
 
         Returns:
             WaterClustering: An instance with the options read from the file.
@@ -757,6 +760,7 @@ class WaterClustering:
             raise ValueError(msg)
         instance = cls(1)
         instance._set_options(lines)
+        instance._check_settings()
         return instance
 
     def visualise_pymol(
@@ -1375,6 +1379,38 @@ class WaterClustering:
         if H2 is not None:
             H2 = np.delete(H2, elements, 0)
         return Odata, H1, H2
+
+    def _check_settings(self):
+        """Check the clustering options on the instance, given or set on it.
+
+        They are then kept as the constructor keeps them: water types and xis
+        as tuples, ``min_samples`` as a list from the largest.
+        """
+        procedure = self.clustering_procedure
+        if procedure not in ("MSRC", "QMSRC", "SC"):
+            msg = (
+                'clustering_procedure must be "MSRC", "QMSRC" or "SC",'
+                f" got {procedure!r}"
+            )
+            raise ValueError(msg)
+        min_samples = self.min_samples
+        # the placeholder nsnaps=1 has none
+        if not (self.nsnaps < 2 and isinstance(min_samples, list) and not min_samples):
+            min_samples = self._check_min_samples(min_samples)
+        water_types, xis = self._check_options(
+            self.clustering_algorithm, self.water_types_to_find, self.xis
+        )
+        if procedure == "SC" and max(len(min_samples), len(xis)) > 1:
+            msg = (
+                "SC takes one min_samples and one xi, got"
+                f" min_samples={min_samples} and xis={xis}"
+            )
+            raise ValueError(msg)
+        self.min_samples, self.water_types_to_find, self.xis = (
+            min_samples,
+            water_types,
+            xis,
+        )
 
     def _check_options(self, clustering_algorithm, water_types, xis):
         """Return ``water_types`` and ``xis`` checked, as tuples."""

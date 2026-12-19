@@ -1282,6 +1282,161 @@ def test_procedure_set_on_the_instance_is_used(tmp_path):
         wc.restart_after_find = True
 
 
+# options set on the instance that the constructor refuses
+_SET_REFUSED = {
+    "procedure foo": ({"clustering_procedure": "foo"}, ValueError, "procedure must"),
+    "procedure msrc": ({"clustering_procedure": "msrc"}, ValueError, "procedure must"),
+    "procedure None": ({"clustering_procedure": None}, ValueError, "procedure must"),
+    "SC with the MSRC grid": (
+        {"clustering_procedure": "SC"},
+        ValueError,
+        "SC takes one min_samples and one xi",
+    ),
+    "algorithm optics": (
+        {"clustering_algorithm": "optics"},
+        ValueError,
+        "clustering algorithm must be",
+    ),
+    "algorithm None": (
+        {"clustering_algorithm": None},
+        ValueError,
+        "clustering algorithm must be",
+    ),
+    "min_samples 20.0": ({"min_samples": [20.0]}, TypeError, "must contain integers"),
+    "min_samples 40": ({"min_samples": [40]}, ValueError, "nsnaps=30, got 40"),
+    "min_samples empty": ({"min_samples": []}, ValueError, "must not be empty"),
+    "nsnaps below min_samples": ({"nsnaps": 20}, ValueError, "nsnaps=20, got 30"),
+    "xis as text": ({"xis": "0.05"}, TypeError, "xis must contain floats"),
+    "xi above 1": ({"xis": (2.0,)}, ValueError, "xis should be between 0 and 1"),
+    "water types as one text": (
+        {"water_types_to_find": "WCWFCW"},
+        ValueError,
+        "water_types_to_find supports",
+    ),
+    "onlyO with FCW": (
+        {"water_types_to_find": ("FCW", "onlyO")},
+        ValueError,
+        "onlyO cannot be used with other water types",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", _SET_REFUSED)
+def test_run_refuses_options_set_on_the_instance(tmp_path, case):
+    # before it changes or saves anything, as the constructor refuses them
+    out, dat = _checkpointed_files(tmp_path)
+    wc = WaterClustering(30, output_file=out, restart_data_file=dat)
+    data = _fcw_sites(1)[:3]
+    wc.run(*data)
+    files = {name: path.read_bytes() for name, path in _files(tmp_path)}
+    options, error, match = _SET_REFUSED[case]
+    for name, value in options.items():
+        setattr(wc, name, value)
+    before = _state(wc)
+    with pytest.raises(error, match=match):
+        wc.run(*data)
+    _assert_state(wc, before)
+    assert {name: path.read_bytes() for name, path in _files(tmp_path)} == files
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "kept"),
+    [
+        ("water_types_to_find", "onlyO", ("onlyO",)),
+        ("water_types_to_find", ["onlyO"], ("onlyO",)),
+        ("min_samples", 25, [25]),
+        ("min_samples", (25, 30), [30, 25]),
+        ("xis", 0.05, (0.05,)),
+        ("clustering_procedure", "QMSRC", "QMSRC"),
+    ],
+)
+def test_options_set_on_the_instance_run_as_given_to_the_constructor(
+    tmp_path, name, value, kept
+):
+    out, dat = _checkpointed_files(tmp_path)
+    options = {"clustering_algorithm": "OPTICS", "water_types_to_find": "onlyO"}
+    reference_out = str(tmp_path / "reference.dat")
+    reference = WaterClustering(
+        30, output_file=reference_out, **{**options, name: value}
+    )
+    reference.run(_fcw_sites(2)[0])
+    wc = WaterClustering(30, output_file=out, restart_data_file=dat, **options)
+    if name == "water_types_to_find":
+        wc = WaterClustering(30, output_file=out, restart_data_file=dat)
+        wc.clustering_algorithm = "OPTICS"
+    setattr(wc, name, value)
+    wc.run(_fcw_sites(2)[0])
+    assert getattr(wc, name) == kept
+    assert wc.water_type == ["O_clust", "O_clust"]
+    assert Path(out).read_bytes() == Path(reference_out).read_bytes()
+    # its checkpoint restarts, to the same results
+    _assert_same_results(WaterClustering.restart(dat), wc)
+
+
+@pytest.mark.parametrize("procedure", ["QMSRC", "SC", "msrc", "foo", None])
+def test_only_msrc_starts_the_scan_again(procedure):
+    wc = WaterClustering(30)
+    wc.clustering_procedure = procedure
+    assert wc.restart_after_find is False
+
+
+@pytest.mark.parametrize(
+    ("line", "value", "error", "match"),
+    [
+        (0, "0", ValueError, "nsnaps must be positive"),
+        (1, "optics", ValueError, "clustering algorithm must be"),
+        (2, "o n l y O", ValueError, "water_types_to_find supports"),
+        (2, "FCW onlyO", ValueError, "onlyO cannot be used"),
+        (4, "40 35 28", ValueError, "between 2 and nsnaps=30, got 40"),
+        (5, "1.5", ValueError, "xis should be between 0 and 1"),
+    ],
+)
+def test_create_from_file_refuses_what_the_constructor_refuses(
+    tmp_path, line, value, error, match
+):
+    path = tmp_path / "results.dat"
+    WaterClustering(30, clustering_procedure="SC").save_results(str(path))
+    lines = path.read_text().split("\n")
+    lines[line] = value
+    path.write_text("\n".join(lines))
+    with pytest.raises(error, match=match):
+        WaterClustering.create_from_file(str(path))
+
+
+@pytest.mark.parametrize("line4", ["False", "0", "None"])
+def test_line_4_other_than_true_is_read_as_no_restart(tmp_path, line4):
+    # as earlier versions saved a restart flag given as 0 or None
+    path = tmp_path / "results.dat"
+    WaterClustering(30).save_results(str(path))
+    lines = path.read_text().split("\n")
+    assert lines[3] == "True"
+    lines[3] = line4
+    path.write_text("\n".join(lines))
+    wc = WaterClustering.create_from_file(str(path))
+    assert (wc.clustering_procedure, wc.restart_after_find) == ("QMSRC", False)
+
+
+def test_restart_and_create_from_file_make_the_class_called_on(tmp_path, monkeypatch):
+    class Subclass(WaterClustering):
+        pass
+
+    out, dat, reference = _mid_run_checkpoint(tmp_path, monkeypatch)
+    restarted = Subclass.restart(dat, out)
+    assert type(restarted) is Subclass
+    _assert_same_results(restarted, reference)
+    assert type(Subclass.create_from_file(out)) is Subclass
+
+
+def test_restart_and_create_from_file_called_on_an_instance(tmp_path, monkeypatch):
+    # classmethods: they return a new instance, and change nothing on this one
+    out, dat, reference = _mid_run_checkpoint(tmp_path, monkeypatch)
+    wc = WaterClustering(12, clustering_algorithm="OPTICS")
+    before = _state(wc)
+    _assert_same_results(wc.restart(dat, out), reference)
+    assert wc.create_from_file(out).nsnaps == 30
+    _assert_state(wc, before)
+
+
 def test_removed_names_are_gone():
     for name in (
         "multi_stage_reclustering",
@@ -1317,10 +1472,11 @@ def test_restart_missing_files(tmp_path):
     # rows only, as version 0.5.1 saved them: the results file is needed
     np.savetxt(dat, np.ones((1, 9)))
     # a data file of an earlier version, which needs output_file
-    match = "output_file not found: {}, which " + re.escape(dat) + " needs"
-    with pytest.raises(FileNotFoundError, match=match.format("None")):
+    match = f"^{re.escape(dat)} is the data file of an earlier version .*:"
+    with pytest.raises(FileNotFoundError, match=f"{match} output_file must name"):
         WaterClustering.restart(dat)
-    with pytest.raises(FileNotFoundError, match=match.format(re.escape(out))):
+    match = f"^output_file not found: {re.escape(out)}, which {re.escape(dat)} needs"
+    with pytest.raises(FileNotFoundError, match=match):
         WaterClustering.restart(dat, out)
     assert os.listdir(tmp_path) == ["data.dat"]
 
