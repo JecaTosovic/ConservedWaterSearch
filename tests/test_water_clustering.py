@@ -831,6 +831,7 @@ _UNWRITABLE = {
     "read-only": "is not writable",
     "in a read-only directory": "is not writable",
     "read-only directory": "is not writable",
+    "directory not searchable": "is not writable",
     "a read-only file as its .tmp": "is not writable",
 }
 
@@ -864,6 +865,10 @@ def test_results_file_that_cannot_be_written_is_refused_first(
     elif failure == "a read-only file as its .tmp":
         (tmp_path / "bad.dat.tmp").write_text("")
         (tmp_path / "bad.dat.tmp").chmod(0o444)
+    elif failure == "directory not searchable":
+        bad = tmp_path / "locked" / "bad.dat"
+        bad.parent.mkdir()
+        bad.parent.chmod(0o600)
     else:
         bad = tmp_path / "locked" / "bad.dat"
         bad.parent.mkdir()
@@ -2702,6 +2707,9 @@ _WRITTEN_OTHERWISE = {
     "spaces before the first line": lambda text: "  " + text,
     "space and byte order mark": lambda text: " \ufeff" + text,
     "note above the first line": lambda text: "# my note\n#\n\n" + text,
+    "indented comment under the header": lambda text: re.sub(
+        "\n([^#])", "\n  # my note\n\\1", text, count=1
+    ),
     "spaces after the counts": lambda text: re.sub(
         "(# waters .*)\n", "\\1 \t \n", text, count=1
     ),
