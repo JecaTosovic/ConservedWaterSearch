@@ -2569,6 +2569,7 @@ _MALFORMED = {
     "algorithm": lambda lines: [lines[0], "KMEANS", *lines[2:]],
     "water types": lambda lines: [*lines[:2], "FCW XCW", *lines[3:]],
     "xis": lambda lines: [*lines[:5], "0.1 1.5", *lines[6:]],
+    "xis not floats": lambda lines: [*lines[:5], "1", *lines[6:]],
     "level": lambda lines: [*lines[:22], "x", *lines[23:]],
     "water": lambda lines: [*lines[:30], "FCW 1.0 x 3.0 0 0 1 0 1 0", *lines[31:]],
     "water cut": lambda lines: [*lines[:30], "FCW 1.0", *lines[31:]],
@@ -2783,6 +2784,10 @@ _DAMAGED = {
         lambda text: text[:200] + "\udcff",
         "it is not text",
     ),
+    "not text in a row": (
+        lambda text: text[:-2] + "\udcff\n",
+        "it is not text",
+    ),
     "nsnaps 0": (_option(0, "0"), "nsnaps must be positive, got 0"),
     "nsnaps negative": (_option(0, "-5"), "nsnaps must be positive, got -5"),
 }
@@ -2907,6 +2912,20 @@ def test_restart_saves_options_as_the_run_did(tmp_path, monkeypatch, options):
             WaterClustering.create_from_files_and_restart(out, dat), wc
         )
         assert Path(out).read_bytes() == results
+
+
+def test_errors_of_a_restarted_scan_are_not_relabelled(tmp_path, monkeypatch):
+    # only reading the files is: an error the clustering raises comes out as in
+    # a fresh run
+    out, dat, _ = _mid_run_checkpoint(tmp_path, monkeypatch)
+
+    def failing(self, *args):
+        msg = "from the clustering"
+        raise ValueError(msg)
+
+    monkeypatch.setattr(WaterClustering, "_analyze_oxygen_clustering", failing)
+    with pytest.raises(ValueError, match=r"^from the clustering$"):
+        WaterClustering(30).restart_cluster(out, dat)
 
 
 def _head(path):
