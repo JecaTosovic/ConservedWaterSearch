@@ -717,9 +717,10 @@ class WaterClustering:
         read: every water read is kept and the scan starts over. Those of
         development versions after 0.5.1 start with a line such as the
         second one above, without ``rows M`` and perhaps followed by a check
-        value, which is not read: the first N waters of the results file are kept, a results file
-        with fewer is rejected, and the scan goes on as that line says. The
-        restart saves its checkpoints in the format above.
+        value, which is not read: the first N waters of the results file are
+        kept, a results file with fewer is rejected, and the scan goes on as
+        that line says. The restart saves its checkpoints in the format
+        above.
 
         If ``output_file`` or ``restart_data_file`` is set, it is overwritten
         with all results or a checkpoint as clustering proceeds;
