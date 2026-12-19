@@ -72,6 +72,13 @@ def _writable(file_name):
     if not os.path.isdir(directory):
         msg = f"{file_name} cannot be written: {directory} is no directory"
         raise FileNotFoundError(msg)
+    # its .tmp file is created there, then renamed over it
+    if not os.access(directory, os.W_OK | os.X_OK):
+        msg = f"{file_name} cannot be written: {directory} is not writable"
+        raise PermissionError(msg)
+    if os.path.isdir(f"{file_name}.tmp"):
+        msg = f"{file_name}.tmp is a directory"
+        raise IsADirectoryError(msg)
     # os.replace and os.remove only need a writable directory, so would bypass this
     if os.path.exists(file_name) and not os.access(file_name, os.W_OK):
         msg = f"{file_name} is not writable"
@@ -335,7 +342,11 @@ class WaterClustering:
                 by a run that was killed is written over by the next run
                 saving to the same name. It must not be ``output_file``, nor
                 be named as it with ``.tmp`` appended (or the other way
-                round), else a run raises ``ValueError``. Defaults to None.
+                round), else a run raises ``ValueError``. Either file is
+                refused when a run or restart starts, before anything is
+                saved, if it cannot be written: read-only, a directory, in a
+                missing or read-only directory, or with a directory under its
+                name with ``.tmp`` appended. Defaults to None.
             output_file (str | None, optional): If ``None`` results are
                 not saved to a file. If a string is given, the options and
                 the waters found so far are saved to a file of that name
@@ -343,9 +354,7 @@ class WaterClustering:
                 checkpoint, or without ``restart_data_file`` when a scan
                 starts and after each water found. It is output only: a
                 restart does not read it (unless from a data file of an
-                earlier version), and rewrites it. One that cannot be written
-                (read-only, a directory, or in none) is refused when a run or
-                restart starts, before anything is saved. Defaults to None.
+                earlier version), and rewrites it. Defaults to None.
         """
         if isinstance(xiFCW, float):
             xiFCW = (xiFCW,)
@@ -1870,11 +1879,13 @@ class WaterClustering:
     def _check_file_names(self, read=None):
         # each file is written under its name with .tmp appended, then renamed, so
         # neither may replace the other, nor output_file the data file a restart
-        # reads when no checkpoint is saved; and a results file that cannot be
-        # written is refused before a checkpoint replaces an earlier one
+        # reads when no checkpoint is saved; and a file that cannot be written is
+        # refused before anything is saved
+        for name in (self.output_file, self.restart_data_file):
+            if name is not None:
+                _writable(name)
         if self.output_file is None:
             return
-        _writable(self.output_file)
         dat = self.restart_data_file if self.restart_data_file is not None else read
         if dat is None:
             return

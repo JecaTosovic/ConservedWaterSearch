@@ -823,35 +823,64 @@ def _failing_open(after):
     return failing
 
 
-@pytest.mark.parametrize("failure", ["no directory", "a directory", "read-only"])
+_UNWRITABLE = {
+    "no directory": "is no directory",
+    "under a file": "is no directory",
+    "a directory": "is a directory",
+    "a directory as its .tmp": "is a directory",
+    "read-only": "is not writable",
+    "in a read-only directory": "is not writable",
+    "read-only directory": "is not writable",
+}
+
+
+@pytest.mark.parametrize("failure", _UNWRITABLE)
+@pytest.mark.parametrize("which", ["output_file", "restart_data_file"])
 @pytest.mark.parametrize("start", ["run", "restart"])
 def test_results_file_that_cannot_be_written_is_refused_first(
-    tmp_path, monkeypatch, start, failure
+    tmp_path, monkeypatch, start, which, failure
 ):
-    # before a checkpoint replaces the one an earlier run left under its name
+    # either file, before anything is saved: a checkpoint an earlier run left is
+    # not replaced, and the instance is left as it was
+    out, dat, _ = _mid_run_checkpoint(tmp_path, monkeypatch)
     earlier = str(tmp_path / "earlier.dat")
-    out, dat, reference = _mid_run_checkpoint(tmp_path, monkeypatch)
     shutil.copy(dat, earlier)
+    bad = tmp_path / "bad.dat"
     if failure == "no directory":
-        out = str(tmp_path / "missing" / "results.dat")
+        bad = tmp_path / "missing" / "bad.dat"
+    elif failure == "under a file":
+        (tmp_path / "plain").write_text("")
+        bad = tmp_path / "plain" / "bad.dat"
     elif failure == "a directory":
-        os.mkdir(out)
+        bad.mkdir()
+    elif failure == "a directory as its .tmp":
+        (tmp_path / "bad.dat.tmp").mkdir()
     elif os.name != "posix" or os.geteuid() == 0:
         pytest.skip("POSIX file modes; root may write read-only files")
+    elif failure == "read-only":
+        bad.write_text("old\n")
+        bad.chmod(0o444)
     else:
-        Path(out).write_text("old\n")
-        os.chmod(out, 0o444)
-    wc = WaterClustering(30, output_file=out, restart_data_file=dat)
+        bad = tmp_path / "locked" / "bad.dat"
+        bad.parent.mkdir()
+        if failure == "in a read-only directory":
+            bad.write_text("old\n")
+        bad.parent.chmod(0o555)
+    names = {"output_file": out, "restart_data_file": dat, which: str(bad)}
+    files = {name: path.read_bytes() for name, path in _files(tmp_path)}
+    wc = WaterClustering(30, **names)
+    before = _state(wc)
     begin = functools.partial(wc.multi_stage_reclustering, *_other_rows())
     if start == "restart":
         begin = functools.partial(wc.restart_cluster, out, earlier)
-    match = {"no directory": "is no directory", "a directory": "is a directory"}
-    with pytest.raises(OSError, match=match.get(failure, "is not writable")):
-        begin()
-    assert Path(dat).read_bytes() == Path(earlier).read_bytes()
-    wc = WaterClustering(30)
-    wc.restart_cluster(out, dat)
-    _assert_same_results(wc, reference)
+    try:
+        with pytest.raises(OSError, match=_UNWRITABLE[failure]):
+            begin()
+    finally:
+        if bad.parent.name == "locked":
+            bad.parent.chmod(0o755)
+    _assert_state(wc, before)
+    assert {name: path.read_bytes() for name, path in _files(tmp_path)} == files
 
 
 def test_failing_results_file_keeps_the_checkpoint(tmp_path, monkeypatch):
@@ -1333,7 +1362,9 @@ def test_run_methods_reject_invalid_options(method, kwargs, error, match):
 def test_restart_cluster_missing_files(tmp_path):
     out, dat = _checkpointed_files(tmp_path)
     wc = WaterClustering(10)
-    with pytest.raises(FileNotFoundError, match="data file not found"):
+    with pytest.raises(
+        FileNotFoundError, match=f"data file not found: {re.escape(dat)}"
+    ):
         wc.restart_cluster(out, dat)
     np.savetxt(dat, np.ones((1, 9)))
     # a data file of an earlier version, which needs it
