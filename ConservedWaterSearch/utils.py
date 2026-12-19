@@ -1,6 +1,8 @@
 # %%
 from __future__ import annotations
 
+import contextlib
+import io
 import os
 import platform
 import warnings
@@ -44,11 +46,13 @@ def _append_new_result(
     waterO: list,
     waterH1: list | None,
     waterH2: list | None,
-    fname: str,
+    fname: str | io.TextIOBase,
 ):
     if isinstance(waterO, np.ndarray):
         waterO = waterO.tolist()
-    with open(fname, "a") as f:
+    # a file name, or a text stream to write to
+    stream = isinstance(fname, io.TextIOBase)
+    with contextlib.nullcontext(fname) if stream else open(fname, "a") as f:
         if waterH1 is not None and waterH2 is not None:
             if isinstance(waterH1, np.ndarray):
                 waterH1 = waterH1.tolist()
