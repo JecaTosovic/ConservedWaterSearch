@@ -2694,6 +2694,7 @@ _WRITTEN_OTHERWISE = {
     "CRLF": lambda text: text.replace("\n", "\r\n"),
     "byte order mark": lambda text: "\ufeff" + text,
     "blank lines above": lambda text: "\n \n" + text,
+    "spaces before the first line": lambda text: "  " + text,
     "spaces after the counts": lambda text: re.sub(
         "(# waters .*)\n", "\\1 \t \n", text, count=1
     ),

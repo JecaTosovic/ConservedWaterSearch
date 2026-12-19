@@ -772,10 +772,10 @@ class WaterClustering:
             msg = f"data file not found: {partial_data_file}"
             raise FileNotFoundError(msg)
         try:
-            # without a byte order mark or blank lines an editor put first
+            # without a byte order mark, blank lines or spaces an editor put first
             with open(partial_data_file, encoding="utf-8-sig") as f:
                 lines = itertools.dropwhile(lambda line: not line.strip(), f)
-                first = next(lines, "")
+                first = next(lines, "").lstrip()
                 # the comment lines above the rows, without the "# " savetxt put first
                 header = [
                     line.rstrip("\n")[2:]
