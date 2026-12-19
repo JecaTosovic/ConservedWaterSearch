@@ -157,6 +157,9 @@ class WaterClustering:
     The rows of the data (one water molecule each) are sorted by their
     coordinates before clustering, so the results do not depend on the order
     they are given in; they can differ from those of versions that kept it.
+    They are used as float64 whatever their type, so float32 data gives the
+    results of the same values in float64, and a restart ends as the run did;
+    versions that computed in float32 for it give results that differ slightly.
 
     ``clustering_algorithm``, ``water_types_to_find``, ``xis`` and
     ``min_samples`` changed on the instance after construction are used by
@@ -1717,7 +1720,8 @@ class WaterClustering:
             if values is None:
                 data.append(None)
                 continue
-            array = np.asarray(values)
+            # the precision a restart reads the rows back in, so it ends as the run
+            array = np.asarray(values, dtype=np.float64)
             # an empty restart data file loads without columns
             if array.shape[:1] == (0,):
                 array = array.reshape(0, 3)

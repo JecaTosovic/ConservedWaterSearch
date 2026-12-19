@@ -2553,26 +2553,41 @@ def _head(path):
         return f.readline()
 
 
-@pytest.mark.parametrize("dtype", [np.float32, np.float64])
 @pytest.mark.parametrize("method", _RUN_METHODS)
-def test_restart_of_a_run_of_float32_or_float64_rows(
-    tmp_path, monkeypatch, method, dtype
+def test_float32_rows_give_the_run_of_their_values_as_float64(
+    tmp_path, monkeypatch, method
 ):
     # as get_orientations_from_positions gives them, in the dtype of the positions
     Odata, H1, H2 = _four_sites()
     coordsH = np.empty((2 * len(Odata), 3))
     coordsH[::2], coordsH[1::2] = Odata + H1, Odata + H2
-    data = get_orientations_from_positions(Odata.astype(dtype), coordsH.astype(dtype))
-    assert {a.dtype for a in data} == {np.dtype(dtype)}
-    reference = WaterClustering(30)
-    getattr(reference, method)(*data)
+    data = get_orientations_from_positions(
+        Odata.astype(np.float32), coordsH.astype(np.float32)
+    )
+    assert {a.dtype for a in data} == {np.dtype(np.float32)}
     out, dat = _checkpointed_files(tmp_path)
-    wc = WaterClustering(30, output_file=out, restart_data_file=dat)
-    _run_until_first_checkpoint(monkeypatch, getattr(wc, method), *data)
-    restarted = WaterClustering.create_from_files_and_restart(out, dat)
-    # the rows read back are float64, so float32 waters are equal to its precision
-    assert restarted.water_type == reference.water_type
-    npt.assert_allclose(restarted.waterO, reference.waterO, rtol=0, atol=1e-5)
+    as_float64 = str(tmp_path / "float64.dat")
+    reference = WaterClustering(30, output_file=as_float64)
+    getattr(reference, method)(*(a.astype(np.float64) for a in data))
+    checkpoints = []
+
+    def kept_checkpoint(self, *args):
+        _save_intermediate_data(self, *args)
+        checkpoints.append(Path(dat).read_text())
+
+    with monkeypatch.context() as m:
+        m.setattr(WaterClustering, "_save_intermediate_data", kept_checkpoint)
+        wc = WaterClustering(30, output_file=out, restart_data_file=dat)
+        getattr(wc, method)(*data)
+    _assert_same_results(wc, reference)
+    assert Path(out).read_bytes() == Path(as_float64).read_bytes()
+    # the rows read back are float64, as the run's were
+    assert len(checkpoints) > 2
+    for checkpoint in checkpoints:
+        Path(dat).write_text(checkpoint)
+        _assert_same_results(
+            WaterClustering.create_from_files_and_restart(out, dat), reference
+        )
 
 
 def test_restart_of_a_run_with_other_numpy_print_options(tmp_path, monkeypatch):
