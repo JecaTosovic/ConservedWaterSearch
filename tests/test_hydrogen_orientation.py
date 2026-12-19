@@ -1450,3 +1450,18 @@ def test_pieces_of_an_arc_are_no_states(monkeypatch):
     labels = np.r_[np.zeros(100), np.repeat([1, 2, 3, 4], 25)].astype(int)
     res = _half_conserved_with_labels(monkeypatch, np.vstack([h1, h2]), labels)
     assert _is_umbrella(res)
+
+
+def test_parts_of_one_state_with_a_dip_beyond_are_one_lump():
+    # 100 orientations at 0 and 100 at 10 deg of azimuth (scattered 5 deg) are
+    # one state, 30 at 30 deg (scattered 1.5 deg) another: two lumps, the state
+    # whole however it is cut on the way
+    lumps = ConservedWaterSearch.hydrogen_orientation.__dict__["__lumps"]
+    x = np.vstack(
+        [
+            _disc(_along(0), 100, 5.0),
+            _disc(_along(10), 100, 5.0),
+            _disc(_along(30), 30, 1.5),
+        ]
+    )
+    assert sorted(map(len, lumps(x))) == [30, 200]

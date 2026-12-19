@@ -1432,7 +1432,8 @@ def __lumps(orientations: np.ndarray) -> list:
     The orientations are cut in two where a one dimensional k means along
     their main axis cuts them; the two parts are split again in the same way,
     until the two parts of a cut have no dip between them (see
-    :py:func:`__no_dip`) and neither has a dip inside. Not ment for general
+    :py:func:`__no_dip`) and neither has a dip inside; neighbouring parts
+    along the axis with no dip between them are one lump. Not ment for general
     usage.
 
     """
@@ -1442,7 +1443,8 @@ def __lumps(orientations: np.ndarray) -> list:
         if len(i) < 2:
             return [i]
         centred = x[i] - x[i].mean(0)
-        t = centred @ np.linalg.svd(centred, full_matrices=False)[2][0]
+        axis = np.linalg.svd(centred, full_matrices=False)[2][0]
+        t = centred @ axis
         order = i[np.argsort(t)]
         t = np.sort(t)
         # cut with the least sum of squares about the two part means
@@ -1453,7 +1455,18 @@ def __lumps(orientations: np.ndarray) -> list:
         if __angles_to_mean_direction(x[a].mean(0), x[b], True) < 5:
             return [i]
         parts = split(a) + split(b)
-        return [i] if len(parts) == 2 and __no_dip(x[a], x[b]) else parts
+        if len(parts) == 2:
+            return [i] if __no_dip(x[a], x[b]) else parts
+        # a dip deeper inside: the lumps are the runs of neighbouring parts
+        # with no dip between them
+        parts.sort(key=lambda p: x[p].mean(0) @ axis)
+        runs = [[parts[0]]]
+        for p, q in zip(parts, parts[1:]):
+            if __no_dip(x[p], x[q]):
+                runs[-1].append(q)
+            else:
+                runs.append([q])
+        return [np.concatenate(r) for r in runs]
 
     return split(np.arange(len(x)))
 
