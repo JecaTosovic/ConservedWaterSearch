@@ -228,7 +228,11 @@ def find_fully_conserved_orientations(
     clustering of hydrogen orientations gives two distinctive clusters
     with low inertia and required angle between the clusters. Afterwards
     more rigorous check is carried out with OPTICS clustering where
-    again the spread of orientations and angle is considered.
+    again the spread of orientations and angle is considered. Each of
+    the two OPTICS clusters must also be one peak: split in two by k
+    means, its halves have no dip between them (see
+    find_half_conserved_orientations), so that two close states of a
+    hydrogen are two waters, not one wide FCW.
 
     Args:
         orientations (np.ndarray): array of hydrogen
@@ -350,6 +354,12 @@ def find_fully_conserved_orientations(
                         and np.abs(np.mean(angs21) - 104.5) < angdiff_cutoff
                         and np.std(angs12) < angstd_cutoff
                         and np.std(angs21) < angstd_cutoff
+                        # each hydrogen one peak: two close states of it, a dip
+                        # between them, are two waters, not one wide FCW
+                        and all(
+                            __one_peak(*__halves(orientations[labels == k]))
+                            for k in (biggest, secondbiggest)
+                        )
                     ):
                         # conserved
                         if verbose > 0:
@@ -1137,6 +1147,16 @@ def __whole_xi_clusters(
     whole = np.empty_like(labels)
     whole[cc.ordering_] = labels
     return whole
+
+
+def __halves(orientations: np.ndarray) -> tuple:
+    """The orientations split in two by k means.
+
+    Not ment for general usage.
+
+    """
+    kmeans = KMeans(n_clusters=2, n_init=10, random_state=0).fit(orientations)
+    return orientations[kmeans.labels_ == 0], orientations[kmeans.labels_ == 1]
 
 
 def __spread(orientations: np.ndarray) -> float:

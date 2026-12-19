@@ -207,9 +207,10 @@ def test_fcw_needs_water_angle(angle, expected):
 @pytest.mark.parametrize(("n_split", "n_tight"), [(16, 28), (14, 32)])
 @pytest.mark.parametrize(("mean_angle", "expected"), [(104.5, ["FCW"]), (109.9, [])])
 def test_fcw_checks_both_mean_angles(n_split, n_tight, mean_angle, expected):
-    # one cluster split 16 deg either side of mean_angle from a tight one: the
-    # mean angles seen from each side differ by ~0.8 deg, so at 109.9 only one
-    # is within 5 deg of 104.5; which side is which depends on the bigger cluster
+    # one cluster spread evenly over 24 deg either side of mean_angle (one peak)
+    # from a tight one: the mean angles seen from each side differ by ~0.6 deg,
+    # so at 109.9 only one is within 5 deg of 104.5; which side is which depends
+    # on the bigger cluster
     rng = np.random.default_rng(3)
     tight = _random_unit(rng)
     e1, _ = _orthonormal_basis(rng, tight)
@@ -220,8 +221,7 @@ def test_fcw_checks_both_mean_angles(n_split, n_tight, mean_angle, expected):
 
     orientations = np.vstack(
         [
-            _ring(rng, at(mean_angle - 16), n_split),
-            _ring(rng, at(mean_angle + 16), n_split),
+            [at(mean_angle + x) for x in np.linspace(-24, 24, 2 * n_split)],
             _ring(rng, tight, n_tight),
         ]
     )
@@ -1083,6 +1083,41 @@ def test_close_states_on_the_cone_stay_waters(seed):
         min(range(3), key=lambda j: _angle(r[1], states[j])) for r in res
     ) == [0, 1, 2]
     assert max(min(_angle(r[1], d) for d in states) for r in res) < 2
+
+
+@pytest.mark.parametrize("extra", [0, 4])
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_two_close_states_of_a_hydrogen_are_not_one_fcw(seed, extra):
+    # 60 molecules sharing the first hydrogen, the second in two states 20 deg
+    # of azimuth apart (30 molecules each, scattered 2 deg): a dip between the
+    # two states, so two waters, not one wide FCW; with 4 more molecules whose
+    # second hydrogen is opposite (too few for a water) the cluster of the two
+    # states is the smaller of the two FCW clusters, without them the bigger
+    states = [_along(0), _along(20)]
+    h1 = _disc(A_DIR, 60 + extra, 2.0)
+    h2 = np.vstack(
+        [_disc(d, 30, 2.0) for d in states] + [_disc(_along(180), extra, 2.0)]
+    )
+    res = ConservedWaterSearch.hydrogen_orientation.hydrogen_orientation_analysis(
+        _molecules_in_order(h1, h2, seed)
+    )
+    assert [r[2] for r in res] == ["HCW"] * 2
+    assert sorted(
+        min(range(2), key=lambda j: _angle(r[1], states[j])) for r in res
+    ) == [0, 1]
+    assert max(min(_angle(r[1], d) for d in states) for r in res) < 1
+
+
+@pytest.mark.parametrize("sd", [8.0, 12.0])
+def test_one_wide_state_stays_fcw(sd):
+    # one state of 100 molecules, both hydrogens scattered widely: one peak each
+    h1, h2 = _disc(A_DIR, 100, sd), _disc(B_DIR, 100, sd)
+    res = ConservedWaterSearch.hydrogen_orientation.hydrogen_orientation_analysis(
+        _molecules_in_order(h1, h2, 1)
+    )
+    assert [r[2] for r in res] == ["FCW"]
+    assert _pair_names(res, {"a": A_DIR, "b": B_DIR}) == ["ab"]
+    assert max(min(_angle(h, d) for d in (A_DIR, B_DIR)) for h in res[0][:2]) < 2
 
 
 def test_a_peak_and_a_diffuse_rest_give_the_peak():
