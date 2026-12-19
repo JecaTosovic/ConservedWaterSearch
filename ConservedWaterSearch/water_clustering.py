@@ -900,7 +900,7 @@ class WaterClustering:
             if "onlyO" in self.water_types_to_find:
                 # onlyO waters have no hydrogens, as in a fresh run
                 self._waterH1, self._waterH2 = [], []
-        except (ValueError, IndexError) as error:
+        except (ValueError, TypeError, IndexError) as error:
             vars(self).update(previous)
             # parsing a line that is missing or cut short indexes past its end
             why = error
@@ -948,7 +948,7 @@ class WaterClustering:
         self.restart_after_find = lines[3].strip() == "True"
         # older versions saved grids down to 1 or 0, which OPTICS rejects
         self.min_samples = [int(i) for i in lines[4].split() if int(i) >= 2]
-        self.xis = tuple([float(i) for i in lines[5].split(" ")])
+        self.xis = tuple([_read_number(i) for i in lines[5].split(" ")])
         self.numbpct_oxygen = _read_number(lines[6])
         self.normalize_orientations = lines[7].strip() == "True"
         self.numbpct_hyd_orient_analysis = _read_number(lines[8])
@@ -961,9 +961,9 @@ class WaterClustering:
         self.halfcon_angstd_cutoff = _read_number(lines[15])
         self.weakly_angstd_cutoff = _read_number(lines[16])
         self.weakly_explained = _read_number(lines[17])
-        self.xiFCW = tuple([float(i) for i in lines[18].split(" ")])
-        self.xiHCW = tuple([float(i) for i in lines[19].split(" ")])
-        self.xiWCW = tuple([float(i) for i in lines[20].split(" ")])
+        self.xiFCW = tuple([_read_number(i) for i in lines[18].split(" ")])
+        self.xiHCW = tuple([_read_number(i) for i in lines[19].split(" ")])
+        self.xiWCW = tuple([_read_number(i) for i in lines[20].split(" ")])
         njobs = lines[21].strip()
         self.njobs = None if njobs == "None" else _read_count(njobs)
         self.verbose = _read_count(lines[22])

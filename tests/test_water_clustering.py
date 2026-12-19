@@ -2862,6 +2862,52 @@ def test_restart_from_data_file_of_earlier_versions_with_comments(
     _assert_same_results(restarted, reference)
 
 
+@pytest.mark.parametrize(
+    "options",
+    [
+        # floats for options that default to ints, ints among xi values
+        {
+            "kmeans_ang_cutoff": 120.0,
+            "FCW_angdiff_cutoff": 5.0,
+            "xiFCW": (0.03, 1),
+            "xiHCW": [1, 0.01],
+            "xiWCW": (1,),
+        },
+        # ints for options that default to floats; no water is found
+        {
+            "numbpct_oxygen": 1,
+            "numbpct_hyd_orient_analysis": 1,
+            "kmeans_inertia_cutoff": 1,
+            "other_waters_hyd_minsamp_pct": 1,
+            "weakly_explained": 1,
+        },
+    ],
+    ids=["floats", "ints"],
+)
+def test_restart_saves_options_as_the_run_did(tmp_path, monkeypatch, options):
+    out, dat = _checkpointed_files(tmp_path)
+    checkpoints = []
+
+    def kept_checkpoint(self, *args):
+        _save_intermediate_data(self, *args)
+        checkpoints.append(Path(dat).read_text())
+
+    with monkeypatch.context() as m:
+        m.setattr(WaterClustering, "_save_intermediate_data", kept_checkpoint)
+        wc = WaterClustering(30, output_file=out, restart_data_file=dat, **options)
+        # saved and read back, though oxygen clustering only uses numbpct_oxygen
+        wc.multi_stage_reclustering(*_four_sites(), whichH=["onlyO"])
+    results = Path(out).read_bytes()
+    assert len(checkpoints) >= 2
+    for checkpoint in checkpoints:
+        Path(dat).write_text(checkpoint)
+        Path(out).unlink()
+        _assert_same_results(
+            WaterClustering.create_from_files_and_restart(out, dat), wc
+        )
+        assert Path(out).read_bytes() == results
+
+
 def _head(path):
     with open(path) as f:
         return f.readline()
