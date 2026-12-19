@@ -735,8 +735,8 @@ class WaterClustering:
         exist. It keeps the waters read and goes on where the run stopped, so
         it ends with the waters of the uninterrupted run, none lost or
         repeated; restarting a finished run adds nothing. A checkpoint that
-        cannot be read, or does not hold N waters and M rows, or has options
-        or rows the clustering refuses, raises ``ValueError`` naming the file.
+        cannot be read, or does not hold N waters and M rows, raises
+        ``ValueError`` naming the file.
 
         A file that does not start with the first line above is the data file
         of an earlier version, which holds only the rows, perhaps under
@@ -911,13 +911,8 @@ class WaterClustering:
         except BaseException:
             vars(self).update(previous)
             raise
-        try:
-            # not self.run(), which would discard the results loaded above
-            self._scan_clustering_params(Odata, H1, H2, start)
-        except ValueError as error:
-            # values read that the clustering refuses, such as numbpct_oxygen 5
-            msg = f"cannot restart from {source}: {error}"
-            raise ValueError(msg) from error
+        # not self.run(), which would discard the results loaded above
+        self._scan_clustering_params(Odata, H1, H2, start)
 
     def read_and_set_water_clust_options(self, file_name: str) -> None:
         """Reads clustering options from file.

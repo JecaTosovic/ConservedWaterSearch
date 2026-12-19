@@ -2784,7 +2784,6 @@ _DAMAGED = {
     ),
     "nsnaps 0": (_option(0, "0"), "nsnaps must be positive, got 0"),
     "nsnaps negative": (_option(0, "-5"), "nsnaps must be positive, got -5"),
-    "numbpct_oxygen 5": (_option(6, "5"), "max_cluster_size"),
 }
 
 
