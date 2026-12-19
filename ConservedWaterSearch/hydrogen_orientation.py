@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import warnings
+from itertools import pairwise
 from typing import Any
 
 try:
@@ -1461,7 +1462,7 @@ def __lumps(orientations: np.ndarray) -> list:
         # with no dip between them
         parts.sort(key=lambda p: x[p].mean(0) @ axis)
         runs = [[parts[0]]]
-        for p, q in zip(parts, parts[1:]):
+        for p, q in pairwise(parts):
             if __no_dip(x[p], x[q]):
                 runs[-1].append(q)
             else:
