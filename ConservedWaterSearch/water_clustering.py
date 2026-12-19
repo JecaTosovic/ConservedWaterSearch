@@ -321,10 +321,11 @@ class WaterClustering:
             output_file (str | None, optional): If ``None`` results are
                 not saved to a file. If a string is given, the options and
                 the waters found so far are saved to a file of that name
-                (as :py:meth:`save_results` writes it) when a scan starts
-                and after each water found, each time right after the
-                checkpoint. It is output only: a restart does not read it,
-                and rewrites it. Defaults to None.
+                (as :py:meth:`save_results` writes it) right after each
+                checkpoint, or without ``restart_data_file`` when a scan
+                starts and after each water found. It is output only: a
+                restart does not read it (unless from a data file of an
+                earlier version), and rewrites it. Defaults to None.
         """
         if isinstance(xiFCW, float):
             xiFCW = (xiFCW,)
