@@ -2767,6 +2767,15 @@ def test_restart_says_what_is_wrong_with_a_damaged_checkpoint(
         WaterClustering(30).restart_cluster(out, dat)
 
 
+def test_a_checkpoint_is_no_results_file(tmp_path, monkeypatch):
+    _, dat, _ = _mid_run_checkpoint(tmp_path, monkeypatch)
+    match = f"{re.escape(dat)} is a checkpoint, not a results file"
+    with pytest.raises(ValueError, match=match):
+        WaterClustering.create_from_file(dat)
+    with pytest.raises(ValueError, match=match):
+        read_results(dat)
+
+
 def _head(path):
     with open(path) as f:
         return f.readline()

@@ -744,7 +744,9 @@ class WaterClustering:
         only if ``restart_data_file`` is set, else ``ValueError`` is raised.
         The options read become the values the run methods use for arguments
         left as ``None``. If the files, or the names to save to, are rejected
-        before the scan starts, the instance is left unchanged.
+        before the scan starts, the instance is left unchanged. The options
+        of a run being restarted are edited in the ``#`` lines of its
+        checkpoint, not in the results file, which is not read.
 
         Args:
             partial_data_file (str): File name of the checkpoint, or the
@@ -910,7 +912,11 @@ class WaterClustering:
             error_msg = "output file not found"
             raise FileNotFoundError(error_msg)
         with open(file_name) as f:
-            self._set_options(f.read().splitlines())
+            lines = f.read().splitlines()
+        if lines[:1] == [f"# {_MARKER}"]:
+            msg = f"{file_name} is a checkpoint, not a results file: restart from it"
+            raise ValueError(msg)
+        self._set_options(lines)
 
     def _set_options(self, lines):
         """Set the options of the lines of a results file, as given ones."""
@@ -965,7 +971,8 @@ class WaterClustering:
         """Create a :py:class:`WaterClustering` class from a file.
 
         The options read from the file become the values the run methods use
-        for arguments left as ``None``.
+        for arguments left as ``None``. It reads a results file, not a
+        checkpoint, which raises ``ValueError``.
 
         Args:
             file_name (str): Results or partial results file from which
