@@ -548,7 +548,7 @@ class WaterClustering:
         return instance
 
     def _restart(self, partial_results_file, partial_data_file):
-        self._check_file_names(partial_data_file)
+        self._check_file_names()
         if not os.path.isfile(partial_data_file):
             msg = f"data file not found: {partial_data_file}"
             raise FileNotFoundError(msg)
@@ -588,9 +588,6 @@ class WaterClustering:
             with open(partial_results_file) as f:
                 lines = f.read().splitlines()
             held = header[0] if header and header[0].startswith("waters") else None
-        # attributes are replaced, not changed in place, so a shallow copy
-        # restores the instance when the files are rejected
-        previous = dict(vars(self))
         try:
             n_saved = position = None
             if held is not None:
@@ -671,16 +668,12 @@ class WaterClustering:
                 # onlyO waters have no hydrogens, as in a fresh run
                 self._waterH1, self._waterH2 = [], []
         except (ValueError, IndexError) as error:
-            vars(self).update(previous)
             # parsing a line that is missing or cut short indexes past its end
             why = error
             if isinstance(error, IndexError):
                 why = "an option or water line is missing or cut short"
             msg = f"cannot restart from {source}: {why}"
             raise ValueError(msg) from error
-        except BaseException:
-            vars(self).update(previous)
-            raise
         try:
             # not self.run(), which would discard the results loaded above
             self._scan_clustering_params(Odata, H1, H2, start)
@@ -1518,30 +1511,23 @@ class WaterClustering:
             with _replacing(self.output_file) as tmp_name, open(tmp_name, "w") as f:
                 f.write(text)
 
-    def _check_file_names(self, read=None):
+    def _check_file_names(self):
         # each file is written under its name with .tmp appended, then renamed, so
-        # neither may replace the other, nor output_file the data file a restart
-        # reads when no checkpoint is saved; and a results file that cannot be
-        # written is refused before a checkpoint replaces an earlier one
+        # neither may replace the other (a restart saves its checkpoints over the
+        # one it reads); and a results file that cannot be written is refused
+        # before a checkpoint replaces an earlier one
         if self.output_file is None:
             return
         _writable(self.output_file)
-        dat = self.restart_data_file if self.restart_data_file is not None else read
-        if dat is None:
+        if self.restart_data_file is None:
             return
-        out, dat = map(os.path.realpath, (self.output_file, dat))
+        out, dat = map(os.path.realpath, (self.output_file, self.restart_data_file))
         if dat in (out, f"{out}.tmp") or out == f"{dat}.tmp":
             msg = (
                 f"output_file {self.output_file!r} and restart_data_file"
                 f" {self.restart_data_file!r} must be two files, neither named as"
                 " the other with .tmp appended"
             )
-            if self.restart_data_file is None:
-                msg = (
-                    f"output_file {self.output_file!r} would replace {read!r}, the"
-                    " data file this restart reads, and without restart_data_file"
-                    " no checkpoint is saved instead"
-                )
             raise ValueError(msg)
 
     def _scan_types(self):
