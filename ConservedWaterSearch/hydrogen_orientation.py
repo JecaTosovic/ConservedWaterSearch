@@ -587,17 +587,19 @@ def find_half_conserved_orientations(
                 main = __unit(np.mean(orientations[labels == bestcand], axis=0))
                 # states: waters whose other hydrogen is one direction (as the
                 # main one) of 5 or more orientations (more than two standard
-                # errors of their count), each with a window of azimuth on the
-                # cone; when the windows do not overlap and fewer than 15% of the
-                # other orientations lie outside them, none are diffuse and each
-                # state is a water
+                # errors of their count), within angstd_cutoff (rms) of their
+                # mean if OPTICS left them out, each with a window of azimuth
+                # on the cone; when the windows do not overlap and fewer than
+                # 15% of the other orientations lie outside them, none are
+                # diffuse and each state is a water
                 others = orientations[labels != bestcand]
                 states, centres, widths = [], [], []
                 inside = np.zeros(len(others), dtype=bool)
                 for w in waters:
                     second = orientations[np.isin(labels, w[1])]
                     spread = __spread(second)
-                    if spread < 104.5 / 2 and len(second) > 4:
+                    tight = -1 not in w[1] or spread <= angstd_cutoff
+                    if spread < 104.5 / 2 and len(second) > 4 and tight:
                         states.append(w)
                         centres.append(second.mean(0))
                         widths.append(max(angstd_cutoff, spread))

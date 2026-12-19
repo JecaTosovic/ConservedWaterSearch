@@ -1465,3 +1465,17 @@ def test_parts_of_one_state_with_a_dip_beyond_are_one_lump():
         ]
     )
     assert sorted(map(len, lumps(x))) == [30, 200]
+
+
+def test_orientations_left_out_are_a_state_only_when_tight(monkeypatch):
+    # second hydrogen in two wide states 60 deg of azimuth apart (scattered 10
+    # deg, 40 each, nothing diffuse) and 7 of their tails OPTICS left out (one
+    # side, 10 to 70 deg off): the tails spread more than angstd_cutoff (19 deg),
+    # no state
+    rest = [_along(a) for a in np.linspace(70, 130, 7)]
+    h2 = np.vstack([_disc(_along(0), 40, 10.0), _disc(_along(60), 40, 10.0), rest])
+    h1 = _disc(A_DIR, len(h2), 1.0)
+    labels = np.r_[np.zeros(len(h1)), np.repeat([1, 2], 40), -np.ones(7)].astype(int)
+    res = _half_conserved_with_labels(monkeypatch, np.vstack([h1, h2]), labels)
+    assert len(res) == 2
+    assert max(min(_angle(r[1], _along(a)) for a in (0, 60)) for r in res) < 1
