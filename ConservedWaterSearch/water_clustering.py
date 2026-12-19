@@ -424,8 +424,8 @@ class WaterClustering:
         """Find conserved waters with the options of the instance.
 
         The results of an earlier run are discarded; those of this one are
-        in :py:attr:`water_clusters`. A run rejected for its data or file
-        names changes nothing.
+        in :py:attr:`water_clusters`. The data, file names and GPU options
+        are checked first, so a run rejected for them changes nothing.
 
         Args:
             oxygen_positions (np.ndarray): Oxygen coordinates, shape (N, 3),
