@@ -464,6 +464,38 @@ def _pair_names(res, names):
     )
 
 
+# HCW files and the number of waters their second hydrogen gives, from its
+# azimuth around the first: one peak (dispersed_sample_HCW, its few noise
+# orientations no water), one broad peak (circ_sample_HCW2), a main peak and a
+# smaller one (circ_sample_HCW, circ_sample_HCW3), two states
+# (bimodal_sample_HCW); and whether that holds in every order of the molecules
+# (in some orders dispersed_sample_HCW's main hydrogen spreads too widely for an
+# HCW, and circ_sample_HCW3's smaller peak is left among noise)
+BUNDLED_HCW = {
+    "dispersed_sample_HCW": (1, False),
+    "circ_sample_HCW": (2, True),
+    "circ_sample_HCW2": (1, True),
+    "circ_sample_HCW3": (2, False),
+    "bimodal_sample_HCW": (2, True),
+}
+
+
+@pytest.mark.parametrize("name", sorted(BUNDLED_HCW))
+def test_waters_of_the_bundled_hcw_files(name):
+    orientations = np.loadtxt(f"tests/data/{name}.dat")
+    n_waters, every_order = BUNDLED_HCW[name]
+    orders = [orientations]
+    if every_order:
+        orders += [
+            _molecules_in_order(orientations[0::2], orientations[1::2], seed)
+            for seed in range(6)
+        ]
+    for o in orders:
+        res = ConservedWaterSearch.hydrogen_orientation.hydrogen_orientation_analysis(o)
+        assert [r[2] for r in res] == ["HCW"] * n_waters
+        assert not any(np.array_equal(r[0], r[1]) for r in res)
+
+
 @pytest.mark.parametrize("name", sorted(ORDER_SITES))
 def test_same_result_in_six_orders_of_molecules(name):
     orientations = np.loadtxt(f"tests/data/{name}.dat")
