@@ -1235,6 +1235,53 @@ def test_default_procedure_is_msrc():
     assert (wc.clustering_procedure, wc.restart_after_find) == ("MSRC", True)
 
 
+def test_options_given_are_copied():
+    given = {
+        "xis": [0.2, 0.03],
+        "min_samples": [30, 25],
+        "water_types_to_find": ["FCW"],
+        "xiFCW": [0.03],
+        "xiHCW": [0.05, 0.01],
+        "xiWCW": [0.05, 0.001],
+    }
+    wc = WaterClustering(30, clustering_algorithm="OPTICS", **given)
+    reference = WaterClustering(
+        30, clustering_algorithm="OPTICS", **copy.deepcopy(given)
+    )
+    # values the run would refuse, or that would change what it finds
+    for values, value in zip(
+        given.values(), [5.0, 1, "WCW", 0.9, 0.9, 0.9], strict=True
+    ):
+        values.insert(0, value)
+    assert {name: list(getattr(wc, name)) for name in given} == {
+        name: list(getattr(reference, name)) for name in given
+    }
+    data = _fcw_sites(2)[:3]
+    wc.run(*data)
+    reference.run(*data)
+    assert wc.water_type == ["FCW", "FCW"]
+    _assert_same_results(wc, reference)
+
+
+def test_procedure_set_on_the_instance_is_used(tmp_path):
+    data = _four_sites()
+    out, reference_out = str(tmp_path / "results.dat"), str(tmp_path / "qmsrc.dat")
+    reference = WaterClustering(
+        30, clustering_procedure="QMSRC", output_file=reference_out
+    )
+    reference.run(*data)
+    wc = WaterClustering(30, output_file=out)
+    assert wc.restart_after_find
+    wc.clustering_procedure = "QMSRC"
+    assert not wc.restart_after_find
+    wc.run(*data)
+    _assert_same_results(wc, reference)
+    assert Path(out).read_bytes() == Path(reference_out).read_bytes()
+    # the procedure is the one place it is set
+    with pytest.raises(AttributeError):
+        wc.restart_after_find = True
+
+
 def test_removed_names_are_gone():
     for name in (
         "multi_stage_reclustering",

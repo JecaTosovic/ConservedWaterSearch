@@ -210,7 +210,10 @@ class WaterClustering:
         """Initialise :py:class:`WaterClustering` class.
 
         The input parameters determine the options for oxygen clustering and
-        hydrogen orientation analysis if applicable.
+        hydrogen orientation analysis if applicable. Sequences given are
+        copied, so changing them afterwards changes nothing; options set on
+        the instance, such as ``clustering_procedure``, are used by the next
+        run as they are, without the checks made here.
 
         Args:
             nsnaps (int): Number of trajectory snapshots related to
@@ -360,8 +363,6 @@ class WaterClustering:
         self.nsnaps: int = int(nsnaps)
         self.clustering_algorithm = clustering_algorithm
         self.clustering_procedure = clustering_procedure
-        # what the scan goes by, saved as line 4 of a results file
-        self.restart_after_find = clustering_procedure == "MSRC"
         if min_samples is not None:
             self.min_samples = self._check_min_samples(min_samples)
         elif self.nsnaps < 2:
@@ -403,9 +404,9 @@ class WaterClustering:
         self.halfcon_angstd_cutoff = HCW_angstd_cutoff
         self.weakly_angstd_cutoff = WCW_angstd_cutoff
         self.weakly_explained = weakly_explained
-        self.xiFCW = xiFCW
-        self.xiHCW = xiHCW
-        self.xiWCW = xiWCW
+        self.xiFCW = tuple(xiFCW)
+        self.xiHCW = tuple(xiHCW)
+        self.xiWCW = tuple(xiWCW)
         self.njobs = njobs
         self.verbose = verbose
         self.debugO = debugO
@@ -690,7 +691,7 @@ class WaterClustering:
             raise ValueError(msg)
         self.clustering_algorithm = lines[1].strip(" ")
         self.water_types_to_find = tuple([i for i in lines[2].split(" ")])
-        self.restart_after_find = lines[3].strip() == "True"
+        restart_after_find = lines[3].strip() == "True"
         # older versions saved grids down to 1 or 0, which OPTICS rejects
         self.min_samples = [int(i) for i in lines[4].split() if int(i) >= 2]
         self.xis = tuple([float(i) for i in lines[5].split(" ")])
@@ -718,7 +719,7 @@ class WaterClustering:
         self.plotend = lines[26].strip() == "True"
         # files hold no procedure: a run without restarts and one value of each
         # is a single clustering
-        if self.restart_after_find:
+        if restart_after_find:
             self.clustering_procedure = "MSRC"
         elif len(self.min_samples) == len(self.xis) == 1:
             self.clustering_procedure = "SC"
@@ -860,6 +861,14 @@ class WaterClustering:
             crystal_waters=crystal_waters,
             density_map_file=density_map,
         )
+
+    @property
+    def restart_after_find(self) -> bool:
+        """Whether the scan starts again after each water found, as in MSRC.
+
+        Saved as line 4 of a results file, from which the procedure is read.
+        """
+        return self.clustering_procedure == "MSRC"
 
     @property
     def water_type(self) -> list[str]:
@@ -1368,15 +1377,17 @@ class WaterClustering:
         return Odata, H1, H2
 
     def _check_options(self, clustering_algorithm, water_types, xis):
-        """Return ``water_types`` and ``xis`` checked, a single one put in a tuple."""
+        """Return ``water_types`` and ``xis`` checked, as tuples."""
         if clustering_algorithm not in ("OPTICS", "HDBSCAN", "HDBSCAN_GPU"):
             msg = "clustering algorithm must be OPTICS, HDBSCAN or HDBSCAN_GPU"
             raise ValueError(msg)
-        # a single water type or xi may be given without a sequence
+        # a single water type or xi may be given without a sequence; copies, so
+        # changing what was given changes no later run
         if isinstance(water_types, str):
             water_types = (water_types,)
         if isinstance(xis, numbers.Real):
             xis = (xis,)
+        water_types, xis = tuple(water_types), tuple(xis)
         for i in water_types:
             if i not in ["FCW", "HCW", "WCW", "onlyO"]:
                 msg = (
