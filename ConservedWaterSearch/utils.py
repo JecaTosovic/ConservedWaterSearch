@@ -69,7 +69,8 @@ def read_results(
     """Read results from files.
 
     Read results from files and return them in order for further
-    processing.
+    processing. It reads a results file, not a checkpoint, which raises
+    ``ValueError``.
 
     Args:
         fname (str | io.TextIOBase): Name of the file containing results,
@@ -92,9 +93,13 @@ def read_results(
     stream = isinstance(fname, io.TextIOBase)
     with contextlib.nullcontext(fname) if stream else open(fname) as f:
         # skip the 27 lines of clustering options
-        for _ in range(27):
-            if next(f, None) is None:
+        for k in range(27):
+            line = next(f, None)
+            if line is None:
                 msg = f"{fname} is not a results file: fewer than 27 option lines"
+                raise ValueError(msg)
+            if k == 0 and line.startswith("# ConservedWaterSearch checkpoint"):
+                msg = f"{fname} is a checkpoint, not a results file"
                 raise ValueError(msg)
         water_type = []
         waterO = []
