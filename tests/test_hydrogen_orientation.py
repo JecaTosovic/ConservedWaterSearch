@@ -1351,3 +1351,20 @@ def test_degenerate_input_without_warnings(orientations, types):
             orientations
         )
     assert [r[2] for r in res] == types
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2, 3])
+@pytest.mark.parametrize(("apart", "sd"), [(12, 3.0), (16, 3.0), (20, 5.0), (30, 8.0)])
+def test_a_cluster_with_a_dip_inside_is_two_hcw_waters(apart, sd, seed):
+    # 300 molecules sharing the first hydrogen, the second in two states apart
+    # deg of azimuth apart (150 each, scattered sd deg): the FCW check sees the
+    # dip and so does the HCW search, which takes the states one water each, not
+    # one water at their common mean
+    states = [_along(0), _along(apart)]
+    h1 = _disc(A_DIR, 300, sd)
+    h2 = np.vstack([_disc(d, 150, sd) for d in states])
+    res = ConservedWaterSearch.hydrogen_orientation.hydrogen_orientation_analysis(
+        _molecules_in_order(h1, h2, seed)
+    )
+    assert [r[2] for r in res] == ["HCW"] * 2
+    assert max(min(_angle(r[1], d) for d in states) for r in res) < 1

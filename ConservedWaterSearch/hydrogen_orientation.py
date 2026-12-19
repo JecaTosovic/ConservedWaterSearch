@@ -522,6 +522,16 @@ def find_half_conserved_orientations(
     )
     __fit(cc, orientations)
     whole = __whole_xi_clusters(cc, orientations, angstd_cutoff)
+    # a cluster with a dip inside is as many clusters as it has lumps (as for
+    # FCW), the biggest keeping its label
+    for k in np.unique(whole[whole != -1]):
+        rows = np.flatnonzero(whole == k)
+        lumps = sorted(
+            __lumps(orientations[rows]),
+            key=lambda i: (-len(i), tuple(orientations[rows[i]].mean(0))),
+        )
+        for i in lumps[1:]:
+            whole[rows[i]] = whole.max() + 1
     # lebels without -1
     labels = whole[whole != -1]
     (values, counts) = np.unique(labels, return_counts=True)
