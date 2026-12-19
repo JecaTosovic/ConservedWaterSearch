@@ -2776,6 +2776,10 @@ _DAMAGED = {
         lambda text: text[:9],
         "it starts with '# Conserv', not",
     ),
+    "rows not counted": (
+        lambda text: re.sub(" rows [0-9]+", "", text, count=1),
+        "the line '# waters 1 next FCW 0' is not '# waters N rows M next TYPE K'",
+    ),
     "marker only": (
         lambda text: _MARKER,
         "the line '# ' is not '# waters N rows M next TYPE K'",
