@@ -64,7 +64,7 @@ def _append_new_result(
 
 
 def read_results(
-    fname: str,
+    fname: str | io.TextIOBase,
 ) -> tuple[list[str], list[np.ndarray], list[np.ndarray], list[np.ndarray]]:
     """Read results from files.
 
@@ -72,7 +72,8 @@ def read_results(
     processing.
 
     Args:
-        fname (str): Name of the file containing results.
+        fname (str | io.TextIOBase): Name of the file containing results,
+            or a text stream to read them from.
 
     Returns:
         tuple[ list[str], list[np.ndarray], list[np.ndarray], list[np.ndarray] ]:
@@ -88,7 +89,8 @@ def read_results(
             fname = "Clust_res.dat",
         )
     """
-    with open(fname) as f:
+    stream = isinstance(fname, io.TextIOBase)
+    with contextlib.nullcontext(fname) if stream else open(fname) as f:
         # skip the 27 lines of clustering options
         for _ in range(27):
             if next(f, None) is None:
