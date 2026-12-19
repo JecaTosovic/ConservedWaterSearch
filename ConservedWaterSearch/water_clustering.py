@@ -41,7 +41,8 @@ from ConservedWaterSearch.utils import (
     _CHECKPOINT,
     _append_new_result,
     _check_mpl_installation,
-    _is_checkpoint_line,
+    _checkpoint_start,
+    _leading_lines,
     read_results,
     visualise_nglview,
     visualise_pymol,
@@ -79,9 +80,10 @@ def _writable(file_name):
         msg = f"{file_name}.tmp is a directory"
         raise IsADirectoryError(msg)
     # os.replace and os.remove only need a writable directory, so would bypass this
-    if os.path.exists(file_name) and not os.access(file_name, os.W_OK):
-        msg = f"{file_name} is not writable"
-        raise PermissionError(msg)
+    for name in (file_name, f"{file_name}.tmp"):
+        if os.path.exists(name) and not os.access(name, os.W_OK):
+            msg = f"{name} is not writable"
+            raise PermissionError(msg)
     if os.path.isdir(file_name):
         msg = f"{file_name} is a directory"
         raise IsADirectoryError(msg)
@@ -525,19 +527,22 @@ class WaterClustering:
         else ``ValueError`` is raised, and either is refused if it cannot be
         written. Files refused before the scan starts are left as they were.
 
-        A file that does not start with the first line above is the data file
-        of an earlier version, which holds only the rows, perhaps under
-        comment lines, unless its first line is that line edited or cut short,
-        which is refused. Its options and waters are read from
-        ``output_file``, the results file of its run, which must then exist,
-        else ``FileNotFoundError`` is raised. For data files written by
-        version 0.5.1 or earlier, every water read is kept and the scan
-        starts over. Those of development versions after 0.5.1 start with a
-        line such as the second one above, without ``rows M`` and perhaps
-        followed by a check value, which is not read: the first N waters of
-        ``output_file`` are kept, one with fewer is rejected, and the scan
-        goes on as that line says. The restart saves its checkpoints in the
-        format above.
+        The file is a checkpoint if one of the comment lines it starts with is
+        the first line above; comment and blank lines above that line, such as
+        a note, are skipped. If none is, but one counts waters and rows as the
+        second line above does, that first line was deleted or changed, and
+        the file is refused; so is a file that ends within that first line.
+        Any other file is the data file of an earlier version, which holds
+        only the rows, perhaps under comment lines. Its options and waters
+        are read from ``output_file``, the results file of its run, which
+        must then exist, else ``FileNotFoundError`` is raised. For data files
+        written by version 0.5.1 or earlier, every water read is kept and the
+        scan starts over. Those of development versions after 0.5.1 start
+        with a line such as the second one above, without ``rows M`` and
+        perhaps followed by a check value, which is not read: the first N
+        waters of ``output_file`` are kept, one with fewer is rejected, and
+        the scan goes on as that line says. The restart saves its checkpoints
+        in the format above.
 
         Args:
             restart_data_file (str): File name of the checkpoint, or the
@@ -560,54 +565,68 @@ class WaterClustering:
             msg = f"data file not found: {partial_data_file}"
             raise FileNotFoundError(msg)
         try:
-            # without a byte order mark, blank lines or spaces an editor put first
+            # one handle, so a file replaced meanwhile is read whole and numpy reads
+            # the rows as text whatever the name; without a byte order mark
             with open(partial_data_file, encoding="utf-8-sig") as f:
-                lines = itertools.dropwhile(lambda line: not line.strip(), f)
-                first = next(lines, "").lstrip()
-                # the comment lines above the rows, without the "# " savetxt put first
-                header = [
-                    line.rstrip("\n")[2:]
-                    for line in itertools.takewhile(
-                        lambda line: line[:1] == "#", itertools.chain([first], lines)
+                leading, row = _leading_lines(f)
+                with warnings.catch_warnings():
+                    # the last water found can consume all data, leaving no rows;
+                    # zero rows then pass through below without clustering
+                    warnings.filterwarnings(
+                        "ignore", "loadtxt: input contained no data"
                     )
-                ]
+                    try:
+                        data: np.ndarray = np.loadtxt(
+                            itertools.chain([row], f), ndmin=2
+                        )
+                        rows_error = None
+                    except ValueError as error:
+                        rows_error = error
         except UnicodeDecodeError as error:
             msg = f"cannot restart from {partial_data_file}: it is not text ({error})"
             raise ValueError(msg) from error
-        checkpoint = header[:1] == [_MARKER]
+        start = _checkpoint_start(leading)
+        checkpoint = isinstance(start, int)
         if checkpoint:
-            # a checkpoint holds all a restart needs
-            source, lines = partial_data_file, header[2:]
-            held = header[1] if len(header) > 1 else ""
-        elif _is_checkpoint_line(first, whole=first.endswith("\n")):
-            # the first line of a checkpoint, edited or cut short where the file ends
-            first = first.rstrip("\n")
-            msg = (
-                f"cannot restart from {partial_data_file}: it starts with"
-                f" {first!r}, not {_CHECKPOINT!r}"
-            )
+            # a checkpoint holds all a restart needs, from its first line on; the
+            # comment lines above the rows, without the "# " savetxt put first
+            header = [
+                line.rstrip("\n")[2:]
+                for line in itertools.takewhile(
+                    lambda line: line[:1] == "#", leading[start + 1 :]
+                )
+            ]
+            source, lines = partial_data_file, header[1:]
+            held = header[0] if header else ""
+        elif start is not None:
+            # never the data file of an earlier version: its rows may be fewer
+            why = f"its line {_CHECKPOINT!r} is missing or changed above {start!r}"
+            if _CHECKPOINT.startswith(start):
+                why = f"it ends in {start!r}, its first line {_CHECKPOINT!r} cut short"
+            msg = f"cannot restart from {partial_data_file}: {why}"
             raise ValueError(msg)
         elif partial_results_file is None or not os.path.isfile(partial_results_file):
             msg = (
                 f"output_file not found: {partial_results_file}, which"
-                f" {partial_data_file} needs: it does not start with"
-                f" {'# ' + _MARKER!r}, so it is read as the data file of an"
-                " earlier version, without the options and waters"
+                f" {partial_data_file} needs: it has no line {_CHECKPOINT!r}, so it"
+                " is read as the data file of an earlier version, without the"
+                " options and waters"
             )
             if partial_results_file is None:
                 msg = (
                     f"{partial_data_file} is the data file of an earlier version (it"
-                    f" does not start with {'# ' + _MARKER!r}), which holds no"
-                    " options or waters: output_file must name the results file"
-                    " of its run"
+                    f" has no line {_CHECKPOINT!r}), which holds no options or"
+                    " waters: output_file must name the results file of its run"
                 )
             raise FileNotFoundError(msg)
         else:
-            # data files of earlier versions hold only the rows
+            # data files of earlier versions hold only the rows, under the line of
+            # a development version if its first
             source = f"{partial_results_file} with {partial_data_file}"
             with open(partial_results_file) as f:
                 lines = f.read().splitlines()
-            held = header[0] if header and header[0].startswith("waters") else None
+            first = next((line.lstrip() for line in leading if line.strip()), "")
+            held = first.rstrip("\n")[2:] if first[2:].startswith("waters") else None
         try:
             n_saved = position = None
             if held is not None:
@@ -621,20 +640,11 @@ class WaterClustering:
                     )
                     raise ValueError(msg)
                 n_saved = int(position[1])
-            with warnings.catch_warnings():
-                # the last water found can consume all data, leaving no rows; zero
-                # rows then pass through below without clustering
-                warnings.filterwarnings("ignore", "loadtxt: input contained no data")
-                try:
-                    data: np.ndarray = np.loadtxt(
-                        partial_data_file, ndmin=2, encoding="utf-8-sig"
-                    )
-                except UnicodeDecodeError as error:
-                    msg = f"it is not text ({error})"
-                    raise ValueError(msg) from error
-                except ValueError as error:
-                    msg = f"a row is cut short or not all numbers ({error})"
-                    raise ValueError(msg) from error
+            if rows_error is not None:
+                msg = f"a row is cut short or not all numbers ({rows_error})"
+                if isinstance(rows_error, UnicodeDecodeError):
+                    msg = f"it is not text ({rows_error})"
+                raise ValueError(msg) from rows_error
             if len(data) and (
                 data.shape[1] not in (3, 9) or not np.isfinite(data).all()
             ):
@@ -774,8 +784,10 @@ class WaterClustering:
             error_msg = "output file not found"
             raise FileNotFoundError(error_msg)
         with open(file_name) as f:
-            lines = f.read().splitlines()
-        if _is_checkpoint_line(next((line for line in lines if line.strip()), "")):
+            text = f.read()
+        lines = text.splitlines()
+        leading = _leading_lines(text.splitlines(keepends=True))[0]
+        if _checkpoint_start(leading) is not None:
             msg = f"{file_name} is a checkpoint, not a results file: restart from it"
             raise ValueError(msg)
         instance = cls(1)
