@@ -682,7 +682,9 @@ def find_weakly_conserved_orientations(
     when, for each hydrogen, their orientations form one peak: along the
     line through the two mean directions, their density at the midpoint is
     not lower than at either mean by more than the noise of the counts (mean
-    directions less than 5 degrees apart are always one). One state is
+    directions less than 5 degrees apart are always one), and are together
+    one direction (within half the water angle, rms, of their mean
+    direction). One state is
     reported once, at the mean of all its orientations; the closest two
     waters are merged first, then again, until no two are one state. Two
     equal gaussian peaks (a dip from 2 standard deviations apart) are told
@@ -1265,11 +1267,13 @@ def __distinct_waters(
 
     Two waters whose directions are within max_angle of each other (either
     way round) are one state when, for each hydrogen, their orientations form
-    one peak. The closest two such waters are merged first, then again among
-    what is left, until no two are one state. Each water is the clusters of
-    its two hydrogens, reported at the mean of all their orientations; the one
-    more molecules have comes first (without molecules, the one whose smaller
-    set of clusters is bigger). Not ment for general usage.
+    one peak and are together one direction (within half the water angle, rms,
+    of their mean direction). The closest two such waters are merged first,
+    then again among what is left, until no two are one state. Each water is
+    the clusters of its two hydrogens, reported at the mean of all their
+    orientations; the one more molecules have comes first (without molecules,
+    the one whose smaller set of clusters is bigger). Not ment for general
+    usage.
 
     """
 
@@ -1289,7 +1293,11 @@ def __distinct_waters(
                     apart = max(
                         __angles_to_mean_direction(x.mean(0), y, True) for x, y in sides
                     )
-                    if apart <= max_angle and all(__one_peak(x, y) for x, y in sides):
+                    if (
+                        apart <= max_angle
+                        and all(__one_peak(x, y) for x, y in sides)
+                        and all(__spread(np.vstack(side)) < 104.5 / 2 for side in sides)
+                    ):
                         merge.append((apart, a, b, other))
         if not merge:
             break

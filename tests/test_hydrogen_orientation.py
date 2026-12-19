@@ -1205,3 +1205,22 @@ def test_second_hydrogen_of_a_water_is_one_direction(monkeypatch):
     res = _half_conserved_with_labels(monkeypatch, np.vstack([h1, h2]), labels)
     assert [r[2] for r in res] == ["HCW"]
     assert _angle(res[0][1], B_DIR) < 3
+
+
+def test_a_state_is_not_one_water_with_orientations_all_around_it(monkeypatch):
+    # second hydrogen: 40 molecules in a state, and left out of any cluster 120
+    # spread over 40 deg of azimuth either side of it and 30 opposite; the mean
+    # direction of these 150 is near the state, but together with it they are
+    # no one direction: the state is a water of its own, not merged with them
+    # into a water that spreads too widely to be one, leaving an umbrella
+    rest = [_along(a) for a in np.linspace(-40, 40, 120)]
+    rest += [_along(a) for a in np.linspace(160, 200, 30)]
+    h1 = _disc(A_DIR, 190, 2.0)
+    h2 = np.vstack([_disc(B_DIR, 40, 2.0), rest])
+    labels = np.r_[
+        np.zeros(190, dtype=int), np.ones(40, dtype=int), -np.ones(150, dtype=int)
+    ]
+    res = _half_conserved_with_labels(monkeypatch, np.vstack([h1, h2]), labels)
+    assert [r[2] for r in res] == ["HCW"]
+    assert not _is_umbrella(res)
+    assert _angle(res[0][1], B_DIR) < 1
