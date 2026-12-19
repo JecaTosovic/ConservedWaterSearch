@@ -2735,9 +2735,13 @@ _DAMAGED = {
         lambda text: text.replace("# ", "#", 1),
         "it starts with '#ConservedWaterSearch checkpoint', not",
     ),
-    "comment above the marker": (
-        lambda text: "# my run\n" + text,
-        "it starts with '# my run', not",
+    "marker with text added": (
+        lambda text: text.replace("checkpoint\n", "checkpoint 2\n", 1),
+        "it starts with '# ConservedWaterSearch checkpoint 2', not",
+    ),
+    "cut short in its first line": (
+        lambda text: text[:9],
+        "it starts with '# Conserv', not",
     ),
     "marker only": (
         lambda text: _MARKER,
@@ -2767,13 +2771,65 @@ def test_restart_says_what_is_wrong_with_a_damaged_checkpoint(
         WaterClustering(30).restart_cluster(out, dat)
 
 
-def test_a_checkpoint_is_no_results_file(tmp_path, monkeypatch):
+@pytest.mark.parametrize("edit", ["byte order mark", "blank lines above", None])
+def test_a_checkpoint_is_no_results_file(tmp_path, monkeypatch, edit):
     _, dat, _ = _mid_run_checkpoint(tmp_path, monkeypatch)
+    if edit is not None:
+        text = _WRITTEN_OTHERWISE[edit](Path(dat).read_text())
+        Path(dat).write_bytes(text.encode())
     match = f"{re.escape(dat)} is a checkpoint, not a results file"
     with pytest.raises(ValueError, match=match):
         WaterClustering.create_from_file(dat)
     with pytest.raises(ValueError, match=match):
         read_results(dat)
+
+
+@pytest.mark.parametrize("cut", [1, 2, 9, 33, 34])
+def test_checkpoint_cut_in_its_first_line_is_no_data_file(tmp_path, monkeypatch, cut):
+    # as a copy cut short leaves it, beside a results file: refused, not read as
+    # the data file of an earlier version
+    out, dat, _ = _mid_run_checkpoint(tmp_path, monkeypatch)
+    WaterClustering(30).save_results(out)
+    text = Path(dat).read_text()
+    assert text.index("\n") == 33
+    Path(dat).write_text(text[:cut])
+    with pytest.raises(ValueError, match=f"^cannot restart from {re.escape(dat)}: "):
+        WaterClustering(30).restart_cluster(out, dat)
+    # an empty data file stays one of an earlier version
+    Path(dat).write_text("")
+    assert WaterClustering.create_from_files_and_restart(out, dat).water_type == []
+
+
+@pytest.mark.parametrize(
+    "comments",
+    [
+        "# water data of run 7\n# from my own tooling\n",
+        "# a\n\n# b\n",
+        "# a\n  # b\n",
+        "#\n#\n#\n",
+        "# Conserved waters of run 7\n# more\n",
+    ],
+)
+@pytest.mark.parametrize("header", ["none", "development"])
+def test_restart_from_data_file_of_earlier_versions_with_comments(
+    tmp_path, monkeypatch, header, comments
+):
+    # whatever comment lines it holds, a data file whose first line is not that
+    # of a checkpoint restarts as an earlier version's
+    out, dat = _checkpointed_files(tmp_path)
+    wc = WaterClustering(30, output_file=out, restart_data_file=dat)
+    _run_until_first_checkpoint(
+        monkeypatch, wc.multi_stage_reclustering, *_four_sites()
+    )
+    first = f"{_held(dat)}\n" if header == "development" else ""
+    np.savetxt(dat, np.loadtxt(dat))
+    rows, results = Path(dat).read_text(), Path(out).read_text()
+    Path(dat).write_text(first + rows)
+    reference = WaterClustering.create_from_files_and_restart(out, dat)
+    Path(out).write_text(results)
+    Path(dat).write_text(first + comments + rows)
+    restarted = WaterClustering.create_from_files_and_restart(out, dat)
+    _assert_same_results(restarted, reference)
 
 
 def _head(path):

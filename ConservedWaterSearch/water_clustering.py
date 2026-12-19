@@ -24,6 +24,7 @@ import contextlib
 import copy
 import hashlib
 import io
+import itertools
 import numbers
 import os
 import re
@@ -38,8 +39,10 @@ from ConservedWaterSearch.hydrogen_orientation import (
     hydrogen_orientation_analysis,
 )
 from ConservedWaterSearch.utils import (
+    _CHECKPOINT,
     _append_new_result,
     _check_mpl_installation,
+    _is_checkpoint_line,
     read_results,
     visualise_nglview,
     visualise_pymol,
@@ -105,7 +108,7 @@ def _replacing(file_name):
 
 
 # first line of a checkpoint (see restart_cluster)
-_MARKER = "ConservedWaterSearch checkpoint"
+_MARKER = _CHECKPOINT[2:]
 
 # the waters found, the rows left and where the scan goes on: the second line of
 # a checkpoint, and without the rows the first of the data files development
@@ -726,11 +729,12 @@ class WaterClustering:
         cannot be read, or does not hold N waters and M rows, or has options
         or rows the clustering refuses, raises ``ValueError`` naming the file.
 
-        Data files of earlier versions hold only the rows, under one comment
-        line at most (a file with more that does not start with the first line
-        above is refused), and are restarted with ``partial_results_file``,
-        from which the options and waters are read: every water read is kept
-        and the scan starts over. Those of
+        A file that does not start with the first line above is the data file
+        of an earlier version, which holds only the rows, perhaps under
+        comment lines, unless its first line is that line edited or cut short,
+        which is refused. Data files of earlier versions are restarted with
+        ``partial_results_file``, from which the options and waters are read:
+        every water read is kept and the scan starts over. Those of
         development versions after 0.5.1 start with a line such as the
         second one above, without ``rows M`` and perhaps followed by a check
         value, which is not read: the first N waters of the results file are
@@ -761,23 +765,29 @@ class WaterClustering:
         try:
             # without a byte order mark or blank lines an editor put first
             with open(partial_data_file, encoding="utf-8-sig") as f:
-                lines = f.read().lstrip().splitlines()
+                lines = itertools.dropwhile(lambda line: not line.strip(), f)
+                first = next(lines, "")
+                # the comment lines above the rows, without the "# " savetxt put first
+                header = [
+                    line.rstrip("\n")[2:]
+                    for line in itertools.takewhile(
+                        lambda line: line[:1] == "#", itertools.chain([first], lines)
+                    )
+                ]
         except UnicodeDecodeError as error:
             msg = f"cannot restart from {partial_data_file}: it is not text ({error})"
             raise ValueError(msg) from error
-        # the comment lines above the rows, without the "# " savetxt put first
-        n = next((k for k, line in enumerate(lines) if line[:1] != "#"), len(lines))
-        header, rows = [line[2:] for line in lines[:n]], lines[n:]
         checkpoint = header[:1] == [_MARKER]
         if checkpoint:
             # a checkpoint holds all a restart needs
             source, lines = partial_data_file, header[2:]
             held = header[1] if len(header) > 1 else ""
-        elif len(header) > 1:
-            # data files of earlier versions have one comment line at most
+        elif _is_checkpoint_line(first, whole=first.endswith("\n")):
+            # the first line of a checkpoint, edited or cut short where the file ends
+            first = first.rstrip("\n")
             msg = (
                 f"cannot restart from {partial_data_file}: it starts with"
-                f" {lines[0]!r}, not {'# ' + _MARKER!r}"
+                f" {first!r}, not {_CHECKPOINT!r}"
             )
             raise ValueError(msg)
         elif not os.path.isfile(partial_results_file):
@@ -815,7 +825,12 @@ class WaterClustering:
                 # rows then pass through below without clustering
                 warnings.filterwarnings("ignore", "loadtxt: input contained no data")
                 try:
-                    data: np.ndarray = np.loadtxt(rows, ndmin=2)
+                    data: np.ndarray = np.loadtxt(
+                        partial_data_file, ndmin=2, encoding="utf-8-sig"
+                    )
+                except UnicodeDecodeError as error:
+                    msg = f"it is not text ({error})"
+                    raise ValueError(msg) from error
                 except ValueError as error:
                     msg = f"a row is cut short or not all numbers ({error})"
                     raise ValueError(msg) from error
@@ -913,7 +928,7 @@ class WaterClustering:
             raise FileNotFoundError(error_msg)
         with open(file_name) as f:
             lines = f.read().splitlines()
-        if lines[:1] == [f"# {_MARKER}"]:
+        if _is_checkpoint_line(next((line for line in lines if line.strip()), "")):
             msg = f"{file_name} is a checkpoint, not a results file: restart from it"
             raise ValueError(msg)
         self._set_options(lines)
