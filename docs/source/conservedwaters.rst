@@ -29,7 +29,7 @@ Conserved waters are categorized into three main types based on hydrogen atom or
 - **Half Conserved Water (HCW)**: One hydrogen atom has a unique preferred orientation, while the other hydrogen atom can have multiple orientations. HCWs are further divided into two subtypes:
 
   - **HCW-I**: One hydrogen is strongly oriented toward one acceptor, while the other switches between two different acceptors.
-  - **HCW-II**: One hydrogen maintains a strong orientation toward a single acceptor, while the other moves in a circle, maintaining an optimal water angle.
+  - **HCW-II**: One hydrogen maintains a strong orientation toward a single acceptor, while the other moves in a circle, maintaining an optimal water angle. An HCW whose second hydrogen moves freely around the first is reported as one water with the second hydrogen equal to the first, which means it has no preferred direction; it is not a water geometry. When the second hydrogen has one or more clear preferred directions on its circle, only those are reported, each as an ordinary water.
 
 - **Weakly Conserved Water (WCW)**: Hydrogen atoms can have several sets of preferred orientations without a single dominant one. WCWs can have different configurations, such as doublets (WCW-I), triplet (WCW-II), or a circular orientation (WCW-III).
 

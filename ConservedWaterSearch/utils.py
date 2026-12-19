@@ -80,7 +80,10 @@ def read_results(
         of locations of oxygen and two hydrogens. Hydrogens are placed
         1 A from the oxygen along mean hydrogen orientations (see
         ``WaterClustering.water_clusters``). If only oxygens were saved
-        returned hydrogen coordinates are empty lists
+        returned hydrogen coordinates are empty lists.
+        An HCW whose second hydrogen moves freely around the first is reported
+        as one water with the second hydrogen equal to the first, which means it
+        has no preferred direction; it is not a water geometry.
 
     Examples::
 
@@ -327,7 +330,9 @@ def _make_water_objects(water_type, waterO, waterH1, waterH2, output_file):
             ind += 1
         else:
             _add_hydrogen_and_bond(wname, H1pos, "H1", resn, highest_resi + 1)
-            _add_hydrogen_and_bond(wname, H2pos, "H2", resn, highest_resi + 1)
+            # an HCW whose second hydrogen moves freely: one hydrogen drawn
+            if not np.array_equal(H1pos, H2pos):
+                _add_hydrogen_and_bond(wname, H2pos, "H2", resn, highest_resi + 1)
             # check future water type
             add_ind = 0
             shown = [H1pos, H2pos]  # hydrogens already in this water object
@@ -718,7 +723,10 @@ def visualise_nglview(
     for i, (tip, Opos) in enumerate(zip(water_type, waterO, strict=True)):
         atoms = [("O", Opos)]
         if tip != "O_clust":  # oxygen-only results have no hydrogens
-            atoms += [("H1", waterH1[i]), ("H2", waterH2[i])]
+            atoms.append(("H1", waterH1[i]))
+            # an HCW whose second hydrogen moves freely: one hydrogen drawn
+            if not np.array_equal(waterH1[i], waterH2[i]):
+                atoms.append(("H2", waterH2[i]))
         # built locally: there is no "hoh" entry to fetch from the PDB
         pdb = "".join(
             f"HETATM{n:5d}  {name:<3} HOH W   1    {x:8.3f}{y:8.3f}{z:8.3f}"

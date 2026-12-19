@@ -124,7 +124,10 @@ def hydrogen_orientation_analysis(
     Returns:
         list: returns a list containing two orientations of hydrogens
         and water classification string ("FCW", "HCW", "WCW"), if
-        not conserved returns an empty list
+        not conserved returns an empty list. An HCW whose second hydrogen
+        moves freely around the first is returned as one water with the
+        second orientation equal to the first, which means it has no
+        preferred direction; it is not a water geometry.
     """
     orientations = np.array(orientations)
     # check length of orientations - it has to be bigger then 1 and even
@@ -438,7 +441,19 @@ def find_half_conserved_orientations(
     orientations form one peak are one state, reported once at the mean of
     all of them; two peaks with a dip between them are two waters (for waters
     up to angstd_cutoff apart, see
-    :py:func:`find_weakly_conserved_orientations`).
+    :py:func:`find_weakly_conserved_orientations`). The main hydrogen is the
+    biggest cluster that is one direction, its orientations within half the
+    water angle (rms) of their mean direction. Only the waters whose other
+    hydrogen is one direction and a peak on the cone are reported: around the
+    main direction, more of the other orientations lie within angstd_cutoff
+    (of azimuth; the water's own spread when wider) of it than in the next
+    twice that on either side, by more than 2.5 standard errors of a count
+    (7 orientations for a tight peak with nothing beside it).
+    With no such peak the other
+    hydrogen moves freely around the first: an HCW whose second hydrogen moves
+    freely around the first is reported as one water with the second hydrogen
+    equal to the first, which means it has no preferred direction; it is not a
+    water geometry.
 
     Args:
         orientations (np.ndarray): array of hydrogen
@@ -477,7 +492,8 @@ def find_half_conserved_orientations(
     Returns:
         list: returns a list containing two orientations of hydrogens
         and water classification string "HCW", if not HCW returns
-        an empty list
+        an empty list; a single water with two equal orientations when
+        the second hydrogen moves freely around the first
     """
     # number of elements in oxygen cluster
     neioc = int(len(orientations) / 2)
@@ -497,8 +513,14 @@ def find_half_conserved_orientations(
     # lebels without -1
     labels = whole[whole != -1]
     (values, counts) = np.unique(labels, return_counts=True)
-    # all noise: no candidate, so nothing is found below
-    bestcand = values[np.argmax(counts)] if len(counts) else None
+    # the biggest cluster that is one direction: the other hydrogen spread
+    # around the cone can be as big a cluster, but spreads (rms angle to its
+    # mean direction) over more than half the water angle; with none nothing is
+    # found below
+    one = np.array(
+        [__spread(orientations[whole == k]) < 104.5 / 2 for k in values], dtype=bool
+    )
+    bestcand = values[one][np.argmax(counts[one])] if one.any() else None
     labels = whole
     # if there is more then 1 cluster
     if len(np.unique(labels)) > 1:
@@ -532,13 +554,28 @@ def find_half_conserved_orientations(
                 # -1 has to be inclueded in case main cluster is ok and -1
                 # is everywhere, to produce a HCW still
                 pairs = [[bestcand, j] for j in np.unique(labels[labels != bestcand])]
-                for i, j in __distinct_waters(
+                waters = __distinct_waters(
                     orientations,
                     labels,
                     pairs,
                     __molecule_rows(orientations, angdiff_cutoff),
                     angstd_cutoff,
-                ):
+                )
+                main = __unit(np.mean(orientations[labels == bestcand], axis=0))
+                others = orientations[labels != bestcand]
+                # waters whose other hydrogen is one direction (as the main one)
+                # and stands out on the cone; with none the other hydrogen moves
+                # freely around the first: one water whose second hydrogen is the
+                # first (an umbrella)
+                peaks = []
+                for w in waters:
+                    second = orientations[np.isin(labels, w[1])]
+                    spread = __spread(second)
+                    if spread < 104.5 / 2 and __is_peak(
+                        others, second.mean(0), main, max(angstd_cutoff, spread)
+                    ):
+                        peaks.append(w)
+                for i, j in peaks or [([bestcand], [bestcand])]:
                     if verbose > 0:
                         print("half conserved found", i, j)
                     half_conserved.append(
@@ -1063,9 +1100,8 @@ def __whole_xi_clusters(
     out as a cluster, which as further clusters and which as noise, depends on
     the order of the input. A cluster takes in the noise and the other clusters
     of an enclosing xi cluster as long as their orientations spread no more than
-    max_spread degrees (rms angle to their mean direction), no cluster in it is
-    more than half that from their mean direction and none is a peak apart from
-    the others (another direction).
+    max_spread degrees (rms angle to their mean direction) and no cluster in it
+    is a peak apart from the others (another direction).
 
     Not ment for general usage.
 
@@ -1077,25 +1113,26 @@ def __whole_xi_clusters(
         inside = np.unique(labels[start : end + 1])
         clusters = inside[inside != -1]
         if len(inside) > 1:
-            part, mean = ordered[start : end + 1], ordered[start : end + 1].mean(0)
-            inner = labels[start : end + 1]
-            spread = np.sqrt(np.mean(__angles_to_mean_direction(part, part, True) ** 2))
-            offset = max(
-                __angles_to_mean_direction(mean, part[inner == k], True)
-                for k in clusters
-            )
-            if (
-                spread <= max_spread
-                and offset <= max_spread / 2
-                and all(
-                    __one_peak(part[inner == k], part[(inner != k) & (inner != -1)])
-                    for k in clusters[1:]
-                )
+            part, inner = ordered[start : end + 1], labels[start : end + 1]
+            if __spread(part) <= max_spread and all(
+                __one_peak(part[inner == k], part[(inner != k) & (inner != -1)])
+                for k in clusters[1:]
             ):
                 labels[start : end + 1] = clusters[0]
     whole = np.empty_like(labels)
     whole[cc.ordering_] = labels
     return whole
+
+
+def __spread(orientations: np.ndarray) -> float:
+    """Rms angle (deg) of orientations to their mean direction.
+
+    Not ment for general usage.
+
+    """
+    return np.sqrt(
+        np.mean(__angles_to_mean_direction(orientations, orientations, True) ** 2)
+    )
 
 
 def __unit(vectors: np.ndarray) -> np.ndarray:
@@ -1233,6 +1270,30 @@ def __distinct_waters(
         return (-__shared(labels, molecules, *water), -min(sizes), -sum(sizes))
 
     return sorted(waters, key=support)
+
+
+def __is_peak(
+    others: np.ndarray, direction: np.ndarray, axis: np.ndarray, width: float
+) -> bool:
+    """Whether the orientations around direction stand out on the cone of axis.
+
+    Around axis, more of the orientations lie within width degrees (of
+    azimuth) of direction than in the next twice width on either side, by
+    more than 2.5 standard errors of a count (two, as for a dip, would let a
+    chance lump of 5 of 30 molecules with empty sides count: the several
+    waters of a site are all tried). A tight peak with nothing beside it
+    needs 7 orientations. Not ment for general usage.
+
+    """
+    others, direction = __unit(others), __unit(direction)
+    x = direction - (direction @ axis) * axis
+    azimuth = np.degrees(np.arctan2(others @ np.cross(axis, x), others @ x))
+    near = np.count_nonzero(np.abs(azimuth) < width)
+    beside = max(
+        np.count_nonzero((s * azimuth >= width) & (s * azimuth < 3 * width))
+        for s in (1, -1)
+    )
+    return near - beside > 2.5 * np.sqrt(near + beside)
 
 
 def __one_peak(x: np.ndarray, y: np.ndarray) -> bool:

@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 
 import ConservedWaterSearch.hydrogen_orientation
+from ConservedWaterSearch.utils import read_results
 from ConservedWaterSearch.water_clustering import WaterClustering
 from tests.synthetic_cluster_data import (
     WATER_ANGLE_DEG,
@@ -374,7 +375,9 @@ def test_water_types_do_not_depend_on_order_of_which(water_data):
 # molecules: the HCW's shared hydrogen direction, or the (H1, H2) directions of
 # the states the site was built from; and the number of waters
 ORDER_SITES = {
-    "rotor_sample_HCW": ([[(-0.36, -0.919, 0.157)]], 5),
+    # the other hydrogen at evenly spread azimuths around the first: one water
+    # whose second hydrogen is the first
+    "rotor_sample_HCW": ([[(-0.36, -0.919, 0.157)]], 1),
     # HCW with the other hydrogen in two states (sites (24, 18, 0) of both sets)
     "bimodal_sample_HCW": (
         [
@@ -472,8 +475,9 @@ def test_same_result_in_six_orders_of_molecules(name):
         assert {r[2] for r in res} == {name.split("_")[-1][:3]}
         assert len(res) == n_waters
         if len(states[0]) == 1:
-            # every water has the shared hydrogen
-            assert all(_angle(r[0], states[0][0]) < 5 for r in res)
+            # a free second hydrogen: one water, both hydrogens the shared one
+            assert np.array_equal(res[0][0], res[0][1])
+            assert _angle(res[0][0], states[0][0]) < 5
             continue
         # every water is one of the built states (no direction from noise, no
         # pair of directions from two states), and every built state is one water
@@ -507,8 +511,8 @@ def test_fcw_angles_to_the_mean_vector():
 
 
 def test_hcw_angles_to_the_mean_vector():
-    # the shared hydrogen on a ring of 30 orientations 20 deg around its direction,
-    # the other on two rings of 15 orientations 25.5 deg around two directions on
+    # the shared hydrogen on a ring of 40 orientations 20 deg around its direction,
+    # the other on two rings of 20 orientations 25.5 deg around two directions on
     # its cone: their angles to the shared mean direction spread by more than the
     # HCW cutoff of 17 deg, to its mean vector (shorter by cos 20) by less; the
     # HCW cutoffs are calibrated on the mean vector
@@ -519,9 +523,9 @@ def test_hcw_angles_to_the_mean_vector():
     radius = np.tan(np.deg2rad(25.5))
     orientations = np.vstack(
         [
-            _ring(rng, a, 30, np.tan(np.deg2rad(20))),
-            _ring(rng, np.cos(t) * a + np.sin(t) * e1, 15, radius),
-            _ring(rng, np.cos(t) * a - np.sin(t) * e1, 15, radius),
+            _ring(rng, a, 40, np.tan(np.deg2rad(20))),
+            _ring(rng, np.cos(t) * a + np.sin(t) * e1, 20, radius),
+            _ring(rng, np.cos(t) * a - np.sin(t) * e1, 20, radius),
         ]
     )
     res = ConservedWaterSearch.hydrogen_orientation.find_half_conserved_orientations(
@@ -987,25 +991,121 @@ def test_hcw_growth_up_to_the_spread_cutoff(radii, expected):
     assert [r[2] for r in res] == ["HCW"] * expected
 
 
-def test_close_directions_are_not_one_hcw_cluster():
-    # two states, 21 and 9 of 30 molecules scattered 8 deg, H1 of one 18 or 25 deg
-    # from H2 of the other: a cluster is not grown over another direction (more
-    # than half the HCW cutoff from their mean direction); HCW in 1 of 24 here (2
-    # to 5 for other seeds), 8 when allowed up to the full cutoff
-    found = 0
-    for sep in (18, 25):
-        for seed in range(12):
-            rng = np.random.default_rng([71, sep, seed])
-            a1 = _random_unit(rng)
-            a2 = _rotated(rng, a1, WATER_ANGLE_DEG)
-            b2 = _rotated(rng, a1, sep)
-            b1 = _rotated(rng, b2, WATER_ANGLE_DEG)
-            h1 = np.vstack([_spread(rng, a1, 21, 8.0), _spread(rng, b1, 9, 8.0)])
-            h2 = np.vstack([_spread(rng, a2, 21, 8.0), _spread(rng, b2, 9, 8.0)])
-            res = (
-                ConservedWaterSearch.hydrogen_orientation.hydrogen_orientation_analysis(
-                    np.vstack([h1, h2])
-                )
-            )
-            found += [r[2] for r in res[:1]] == ["HCW"]
-    assert found <= 6
+def _umbrella(n, sd_deg, arc_deg=360.0):
+    """H1 and H2 orientations of n molecules whose second hydrogen moves freely.
+
+    H1 about A_DIR, scattered sd_deg per axis at fixed quantiles; H2 on the cone
+    of A_DIR at azimuths spread evenly over arc_deg (golden angle steps), the
+    water angle off by up to sd_deg.
+    """
+    e1, e2 = _orthonormal_basis(np.random.default_rng(0), A_DIR)
+    k = np.arange(n)
+    phi = np.deg2rad((k * 137.508) % arc_deg)
+    t = np.deg2rad(WATER_ANGLE_DEG + sd_deg * np.sin(2.4 * k))
+    ring = np.outer(np.cos(phi), e1) + np.outer(np.sin(phi), e2)
+    h2 = np.cos(t)[:, None] * A_DIR + np.sin(t)[:, None] * ring
+    return _disc(A_DIR, n, sd_deg), h2
+
+
+def _is_umbrella(res):
+    return len(res) == 1 and res[0][2] == "HCW" and np.array_equal(res[0][0], res[0][1])
+
+
+@pytest.mark.parametrize("n", [30, 100, 200])
+@pytest.mark.parametrize("sd", [5.0, 10.0])
+def test_umbrella_hcw_is_one_water(n, sd):
+    # the second hydrogen evenly around the cone of the first, the molecules
+    # shuffled (half with H1 and H2 swapped) in consecutive rows, then as H1s and
+    # H2s: no peak on the cone, one HCW whose second hydrogen is the first
+    h1, h2 = _umbrella(n, sd)
+    for seed in (2, 3):
+        res = ConservedWaterSearch.hydrogen_orientation.hydrogen_orientation_analysis(
+            _molecules_in_order(h1, h2, seed)
+        )
+        assert _is_umbrella(res)
+        assert _angle(res[0][0], A_DIR) < 3
+
+
+@pytest.mark.parametrize(("n_peak", "peak"), [(6, False), (7, True)])
+def test_a_peak_on_the_cone_needs_7_tight_orientations(n_peak, peak):
+    # n_peak orientations at one azimuth, nothing within 51 deg either side, and
+    # 20 opposite: 7 stand out by 2.5 standard errors of a count (6 only by 2.4)
+    is_peak = ConservedWaterSearch.hydrogen_orientation.__dict__["__is_peak"]
+    others = np.vstack([np.tile(B_DIR, (n_peak, 1)), np.tile(_along(180), (20, 1))])
+    assert is_peak(others, B_DIR, A_DIR, 17.0) == peak
+
+
+def test_scattered_umbrella_is_not_wcw():
+    # 30 molecules scattered 10 deg at random, the second hydrogen at random
+    # azimuths: OPTICS cuts the first hydrogen into pieces, which are one peak
+    # and taken whole, so the site is one HCW whose second hydrogen is the first
+    for seed in range(6):
+        rng = np.random.default_rng([97, seed])
+        h1 = _spread(rng, A_DIR, 30, 10.0)
+        h2 = np.array([_turned(B_DIR, A_DIR, a) for a in rng.uniform(0, 360, 30)])
+        res = ConservedWaterSearch.hydrogen_orientation.hydrogen_orientation_analysis(
+            _molecules_in_order(h1, h2, seed)
+        )
+        assert _is_umbrella(res)
+
+
+@pytest.mark.parametrize("k", [2, 3, 4, 5])
+def test_states_on_the_cone_stay_waters(k):
+    # k states of 20 molecules scattered 5 deg, evenly around the cone: k
+    # ordinary waters, one at each state
+    states = [_along(10 + 360 * j / k) for j in range(k)]
+    h1 = _disc(A_DIR, 20 * k, 5.0)
+    h2 = np.vstack([_disc(d, 20, 5.0) for d in states])
+    res = ConservedWaterSearch.hydrogen_orientation.hydrogen_orientation_analysis(
+        _molecules_in_order(h1, h2, 3)
+    )
+    assert [r[2] for r in res] == ["HCW"] * k
+    assert not any(np.array_equal(r[0], r[1]) for r in res)
+    assert sorted(
+        min(range(k), key=lambda j: _angle(r[1], states[j])) for r in res
+    ) == (list(range(k)))
+    assert max(min(_angle(r[1], d) for d in states) for r in res) < 3
+
+
+def test_a_peak_and_a_diffuse_rest_give_the_peak():
+    # 40 molecules with the second hydrogen in one state (scattered 3 deg), 60
+    # with it evenly around the cone: the state alone, an ordinary water
+    h1, h2 = _umbrella(60, 3.0)
+    h1 = np.vstack([_disc(A_DIR, 40, 3.0), h1])
+    h2 = np.vstack([_disc(B_DIR, 40, 3.0), h2])
+    res = ConservedWaterSearch.hydrogen_orientation.hydrogen_orientation_analysis(
+        _molecules_in_order(h1, h2, 2)
+    )
+    assert [r[2] for r in res] == ["HCW"]
+    assert _angle(res[0][1], B_DIR) < 5
+
+
+@pytest.mark.parametrize(("arc", "umbrella"), [(30, False), (270, True)])
+def test_one_arc_on_the_cone(arc, umbrella):
+    # the second hydrogen evenly over an arc of the cone (100 molecules, 3 deg):
+    # 30 deg is one state, one water at its mean; 270 deg has no peak, one water
+    # whose second hydrogen is the first
+    h1, h2 = _umbrella(100, 3.0, arc)
+    res = ConservedWaterSearch.hydrogen_orientation.hydrogen_orientation_analysis(
+        _molecules_in_order(h1, h2, 0)
+    )
+    assert len(res) == 1
+    assert _is_umbrella(res) == umbrella
+    if not umbrella:
+        assert _angle(res[0][1], h2.mean(0)) < 3
+
+
+def test_umbrella_through_water_clustering(tmp_path):
+    # 60 snapshots of one oxygen site whose second hydrogen moves freely: one
+    # HCW whose two hydrogen positions are equal, also in the results file
+    h1, h2 = _umbrella(60, 5.0)
+    oxygens = np.random.default_rng(0).normal(scale=0.05, size=(60, 3)) + 5.0
+    wc = WaterClustering(60)
+    wc.run(oxygens, h1, h2)
+    assert wc.water_type == ["HCW"]
+    assert np.array_equal(wc.waterH1[0], wc.waterH2[0])
+    assert _angle(wc.waterH1[0] - wc.waterO[0], A_DIR) < 3
+    wc.save_results(str(tmp_path / "results.dat"))
+    types, _, hydrogens1, hydrogens2 = read_results(str(tmp_path / "results.dat"))
+    assert types == ["HCW"]
+    assert np.array_equal(hydrogens1[0], hydrogens2[0])

@@ -694,6 +694,9 @@ class WaterClustering:
         Top of the results file contains clustering parameters after
         which results are saved in the same file. An existing file is
         replaced only once the new one is completely written.
+        An HCW whose second hydrogen moves freely around the first is reported
+        as one water with the second hydrogen equal to the first, which means it
+        has no preferred direction; it is not a water geometry.
 
         Args:
             file_name (str): File name to save results to.
@@ -1141,7 +1144,10 @@ class WaterClustering:
             of the hydrogen's orientation cluster, so 1 A from the oxygen
             (with ``normalize_orientations=False`` the vector instead has
             the length of the oxygen cluster's first hydrogen 1
-            orientation)
+            orientation).
+            An HCW whose second hydrogen moves freely around the first is reported
+            as one water with the second hydrogen equal to the first, which means it
+            has no preferred direction; it is not a water geometry.
         """
         return self._waterH1
 
@@ -1152,7 +1158,10 @@ class WaterClustering:
         Returns:
             list[np.ndarray]: Returns a list of 3D xyz
             coordinates of second hydrogens' positions in space, placed
-            as in :py:attr:`waterH1`
+            as in :py:attr:`waterH1`.
+            An HCW whose second hydrogen moves freely around the first is reported
+            as one water with the second hydrogen equal to the first, which means it
+            has no preferred direction; it is not a water geometry.
         """
         return self._waterH2
 
@@ -1171,6 +1180,9 @@ class WaterClustering:
         a mean hydrogen position.
         Waters found by oxygen clustering only ("O_clust") have no
         "H1" and "H2".
+        An HCW whose second hydrogen moves freely around the first is reported
+        as one water with the second hydrogen equal to the first, which means it
+        has no preferred direction; it is not a water geometry.
         """
         water_clusters = []
         for i in range(len(self._waterO)):

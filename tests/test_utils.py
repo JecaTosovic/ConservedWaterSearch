@@ -318,6 +318,15 @@ def test_make_water_objects_wcw_hydrogens_once(cmd):
     assert _bonds(cmd, "WCW1") == [[h, "O"] for h in names[1:]]
 
 
+def test_make_water_objects_one_hydrogen_for_a_free_second_hydrogen(cmd):
+    # an HCW whose second hydrogen equals the first (it moves freely around it)
+    ox, h = [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]
+    _initialize_pymol(reinitialize=True, finish=False)
+    _make_water_objects(["HCW"], [ox], [h], [h], None)
+    assert cmd.count_atoms("HCW1") == 2
+    assert _bonds(cmd, "HCW1") == [["H1", "O"]]
+
+
 def test_make_water_objects_identical_wcw_terminates(cmd):
     ox, h1, h2 = [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]
     _initialize_pymol(reinitialize=True, finish=False)
@@ -384,6 +393,18 @@ def test_visualise_nglview(nglview):
     assert _representations(vv) == [
         (0, "licorice", "all", "red"),
         (1, "licorice", "all", "green"),
+    ]
+
+
+def test_visualise_nglview_one_hydrogen_for_a_free_second_hydrogen(nglview):
+    # an HCW whose second hydrogen equals the first (it moves freely around it)
+    vv = visualise_nglview(
+        ["HCW"], [[0.0, 0.0, 0.0]], [[1.0, 0.0, 0.0]], [[1.0, 0.0, 0.0]]
+    )
+    [message] = _ngl_messages(vv, "loadFile")
+    assert _pdb_atoms(message["args"][0]["data"]) == [
+        ("O", [0.0, 0.0, 0.0]),
+        ("H1", [1.0, 0.0, 0.0]),
     ]
 
 
