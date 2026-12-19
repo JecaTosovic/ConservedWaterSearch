@@ -1109,3 +1109,46 @@ def test_umbrella_through_water_clustering(tmp_path):
     types, _, hydrogens1, hydrogens2 = read_results(str(tmp_path / "results.dat"))
     assert types == ["HCW"]
     assert np.array_equal(hydrogens1[0], hydrogens2[0])
+
+
+def _half_conserved_with_labels(monkeypatch, orientations, labels):
+    """HCW analysis of orientations clustered as labels, nothing grown."""
+    ho = ConservedWaterSearch.hydrogen_orientation
+
+    class Given(ho.OPTICS):
+        def fit(self, X, y=None):
+            self.labels_ = labels
+            self.ordering_ = np.arange(len(X))
+            self.cluster_hierarchy_ = np.empty((0, 2), dtype=int)
+            return self
+
+    monkeypatch.setattr(ho, "OPTICS", Given)
+    return ho.find_half_conserved_orientations(orientations)
+
+
+def test_main_hydrogen_is_one_direction(monkeypatch):
+    # 40 molecules, the first hydrogen tight (39 in a cluster, 1 left out), the
+    # second evenly around its cone in one cluster of 40: the bigger cluster is
+    # the ring, which spreads over more than half the water angle, so the main
+    # hydrogen is the tight one and the site an umbrella
+    h1, h2 = _umbrella(40, 3.0)
+    labels = np.r_[np.zeros(39, dtype=int), -1, np.ones(40, dtype=int)]
+    res = _half_conserved_with_labels(monkeypatch, np.vstack([h1, h2]), labels)
+    assert _is_umbrella(res)
+    assert _angle(res[0][0], A_DIR) < 3
+
+
+def test_second_hydrogen_of_a_water_is_one_direction(monkeypatch):
+    # 52 molecules: the second hydrogen of 40 in one state, of 12 (left out of
+    # any cluster) at 65 deg of azimuth either side of it; the mean direction of
+    # these 12 is on the state, but they spread over more than half the water
+    # angle about it: no water of their own, only the state
+    aside = [_along(s * 65) for s in (1, -1) for _ in range(6)]
+    h1 = _disc(A_DIR, 52, 3.0)
+    h2 = np.vstack([_disc(B_DIR, 40, 3.0), aside])
+    labels = np.r_[
+        np.zeros(52, dtype=int), np.ones(40, dtype=int), -np.ones(12, dtype=int)
+    ]
+    res = _half_conserved_with_labels(monkeypatch, np.vstack([h1, h2]), labels)
+    assert [r[2] for r in res] == ["HCW"]
+    assert _angle(res[0][1], B_DIR) < 3
