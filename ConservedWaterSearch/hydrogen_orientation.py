@@ -451,12 +451,11 @@ def find_half_conserved_orientations(
     (7 orientations for a tight peak with nothing beside it); another water
     that is one state (its second hydrogen spreads no more than angstd_cutoff)
     with a dip between it and this one is a peak of its own and does not count
-    as lying beside it.
-    With no such peak the other
-    hydrogen moves freely around the first: an HCW whose second hydrogen moves
-    freely around the first is reported as one water with the second hydrogen
-    equal to the first, which means it has no preferred direction; it is not a
-    water geometry.
+    as lying beside it. With no such peak the other hydrogen moves freely
+    around the first: an HCW whose second hydrogen moves freely around the
+    first is reported as one water with the second hydrogen equal to the
+    first, which means it has no preferred direction; it is not a water
+    geometry.
 
     Args:
         orientations (np.ndarray): array of hydrogen
