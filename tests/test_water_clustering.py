@@ -800,34 +800,67 @@ def _failing_open(after):
     return failing
 
 
-@pytest.mark.parametrize("failure", ["no directory", "a directory", "read-only"])
+_UNWRITABLE = {
+    "no directory": "is no directory",
+    "under a file": "is no directory",
+    "a directory": "is a directory",
+    "a directory as its .tmp": "is a directory",
+    "read-only": "is not writable",
+    "in a read-only directory": "is not writable",
+    "read-only directory": "is not writable",
+}
+
+
+@pytest.mark.parametrize("failure", _UNWRITABLE)
+@pytest.mark.parametrize("which", ["output_file", "restart_data_file"])
 @pytest.mark.parametrize("start", ["run", "restart"])
 def test_results_file_that_cannot_be_written_is_refused_first(
-    tmp_path, monkeypatch, start, failure
+    tmp_path, monkeypatch, start, which, failure
 ):
-    # before a checkpoint replaces the one an earlier run left under its name
+    # either file, before anything is saved: a checkpoint an earlier run left is
+    # not replaced, and the instance is left as it was
+    out, dat, _ = _mid_run_checkpoint(tmp_path, monkeypatch)
     earlier = str(tmp_path / "earlier.dat")
-    out, dat, reference = _mid_run_checkpoint(tmp_path, monkeypatch)
     shutil.copy(dat, earlier)
+    bad = tmp_path / "bad.dat"
     if failure == "no directory":
-        out = str(tmp_path / "missing" / "results.dat")
+        bad = tmp_path / "missing" / "bad.dat"
+    elif failure == "under a file":
+        (tmp_path / "plain").write_text("")
+        bad = tmp_path / "plain" / "bad.dat"
     elif failure == "a directory":
-        os.mkdir(out)
+        bad.mkdir()
+    elif failure == "a directory as its .tmp":
+        (tmp_path / "bad.dat.tmp").mkdir()
     elif os.name != "posix" or os.geteuid() == 0:
         pytest.skip("POSIX file modes; root may write read-only files")
+    elif failure == "read-only":
+        bad.write_text("old\n")
+        bad.chmod(0o444)
     else:
-        Path(out).write_text("old\n")
-        os.chmod(out, 0o444)
-    wc = WaterClustering(30, output_file=out, restart_data_file=dat)
+        bad = tmp_path / "locked" / "bad.dat"
+        bad.parent.mkdir()
+        if failure == "in a read-only directory":
+            bad.write_text("old\n")
+        bad.parent.chmod(0o555)
+    names = {"output_file": out, "restart_data_file": dat, which: str(bad)}
+    files = {name: path.read_bytes() for name, path in _files(tmp_path)}
+    wc = WaterClustering(30, **names)
+    before = _state(wc)
     begin = functools.partial(wc.run, *_other_rows())
     if start == "restart":
-        # from the checkpoint it would save its own over
-        begin = functools.partial(WaterClustering.restart, dat, out)
-    match = {"no directory": "is no directory", "a directory": "is a directory"}
-    with pytest.raises(OSError, match=match.get(failure, "is not writable")):
-        begin()
-    assert Path(dat).read_bytes() == Path(earlier).read_bytes()
-    _assert_same_results(WaterClustering.restart(dat), reference)
+        # from the checkpoint it saves its own over
+        begin = functools.partial(
+            WaterClustering.restart, names["restart_data_file"], names["output_file"]
+        )
+    try:
+        with pytest.raises(OSError, match=_UNWRITABLE[failure]):
+            begin()
+    finally:
+        if bad.parent.name == "locked":
+            bad.parent.chmod(0o755)
+    _assert_state(wc, before)
+    assert {name: path.read_bytes() for name, path in _files(tmp_path)} == files
 
 
 def test_failing_results_file_keeps_the_checkpoint(tmp_path, monkeypatch):
@@ -1467,7 +1500,9 @@ def test_removed_names_are_gone():
 
 def test_restart_missing_files(tmp_path):
     out, dat = _checkpointed_files(tmp_path)
-    with pytest.raises(FileNotFoundError, match="data file not found"):
+    with pytest.raises(
+        FileNotFoundError, match=f"data file not found: {re.escape(dat)}"
+    ):
         WaterClustering.restart(dat, out)
     # rows only, as version 0.5.1 saved them: the results file is needed
     np.savetxt(dat, np.ones((1, 9)))
@@ -2563,6 +2598,7 @@ _MALFORMED = {
     "algorithm": lambda lines: [lines[0], "KMEANS", *lines[2:]],
     "water types": lambda lines: [*lines[:2], "FCW XCW", *lines[3:]],
     "xis": lambda lines: [*lines[:5], "0.1 1.5", *lines[6:]],
+    "xis not floats": lambda lines: [*lines[:5], "1", *lines[6:]],
     "level": lambda lines: [*lines[:22], "x", *lines[23:]],
     "water": lambda lines: [*lines[:30], "FCW 1.0 x 3.0 0 0 1 0 1 0", *lines[31:]],
     "water cut": lambda lines: [*lines[:30], "FCW 1.0", *lines[31:]],
@@ -2684,6 +2720,7 @@ _WRITTEN_OTHERWISE = {
     "CRLF": lambda text: text.replace("\n", "\r\n"),
     "byte order mark": lambda text: "\ufeff" + text,
     "blank lines above": lambda text: "\n \n" + text,
+    "spaces before the first line": lambda text: "  " + text,
     "spaces after the counts": lambda text: re.sub(
         "(# waters .*)\n", "\\1 \t \n", text, count=1
     ),
@@ -2754,9 +2791,17 @@ _DAMAGED = {
         lambda text: text.replace("# ", "#", 1),
         "it starts with '#ConservedWaterSearch checkpoint', not",
     ),
-    "comment above the marker": (
-        lambda text: "# my run\n" + text,
-        "it starts with '# my run', not",
+    "marker with text added": (
+        lambda text: text.replace("checkpoint\n", "checkpoint 2\n", 1),
+        "it starts with '# ConservedWaterSearch checkpoint 2', not",
+    ),
+    "cut short in its first line": (
+        lambda text: text[:9],
+        "it starts with '# Conserv', not",
+    ),
+    "rows not counted": (
+        lambda text: re.sub(" rows [0-9]+", "", text, count=1),
+        "the line '# waters 1 next FCW 0' is not '# waters N rows M next TYPE K'",
     ),
     "marker only": (
         lambda text: _MARKER,
@@ -2766,9 +2811,12 @@ _DAMAGED = {
         lambda text: text[:200] + "\udcff",
         "it is not text",
     ),
+    "not text in a row": (
+        lambda text: text[:-2] + "\udcff\n",
+        "it is not text",
+    ),
     "nsnaps 0": (_option(0, "0"), "nsnaps must be positive, got 0"),
     "nsnaps negative": (_option(0, "-5"), "nsnaps must be positive, got -5"),
-    "numbpct_oxygen 5": (_option(6, "5"), "max_cluster_size"),
 }
 
 
@@ -2786,13 +2834,127 @@ def test_restart_says_what_is_wrong_with_a_damaged_checkpoint(
         WaterClustering.restart(dat)
 
 
-def test_a_checkpoint_is_no_results_file(tmp_path, monkeypatch):
+@pytest.mark.parametrize("edit", ["byte order mark", "blank lines above", None])
+def test_a_checkpoint_is_no_results_file(tmp_path, monkeypatch, edit):
     _, dat, _ = _mid_run_checkpoint(tmp_path, monkeypatch)
+    if edit is not None:
+        text = _WRITTEN_OTHERWISE[edit](Path(dat).read_text())
+        Path(dat).write_bytes(text.encode())
     match = f"{re.escape(dat)} is a checkpoint, not a results file"
     with pytest.raises(ValueError, match=match):
         WaterClustering.create_from_file(dat)
     with pytest.raises(ValueError, match=match):
         read_results(dat)
+
+
+@pytest.mark.parametrize("cut", [1, 2, 9, 33, 34])
+def test_checkpoint_cut_in_its_first_line_is_no_data_file(tmp_path, monkeypatch, cut):
+    # as a copy cut short leaves it, beside a results file: refused, not read as
+    # the data file of an earlier version
+    out, dat, _ = _mid_run_checkpoint(tmp_path, monkeypatch)
+    WaterClustering(30).save_results(out)
+    text = Path(dat).read_text()
+    assert text.index("\n") == 33
+    Path(dat).write_text(text[:cut])
+    with pytest.raises(ValueError, match=f"^cannot restart from {re.escape(dat)}: "):
+        WaterClustering.restart(dat, out)
+    # an empty data file stays one of an earlier version
+    Path(dat).write_text("")
+    assert WaterClustering.restart(dat, out).water_type == []
+
+
+@pytest.mark.parametrize(
+    "comments",
+    [
+        "# water data of run 7\n# from my own tooling\n",
+        "# a\n\n# b\n",
+        "# a\n  # b\n",
+        "#\n#\n#\n",
+        "# Conserved waters of run 7\n# more\n",
+    ],
+)
+@pytest.mark.parametrize("header", ["none", "development"])
+def test_restart_from_data_file_of_earlier_versions_with_comments(
+    tmp_path, monkeypatch, header, comments
+):
+    # whatever comment lines it holds, a data file whose first line is not that
+    # of a checkpoint restarts as an earlier version's
+    out, dat = _checkpointed_files(tmp_path)
+    wc = WaterClustering(30, output_file=out, restart_data_file=dat)
+    _run_until_first_checkpoint(monkeypatch, wc.run, *_four_sites())
+    first = f"{_held(dat)}\n" if header == "development" else ""
+    np.savetxt(dat, np.loadtxt(dat))
+    rows, results = Path(dat).read_text(), Path(out).read_text()
+    Path(dat).write_text(first + rows)
+    reference = WaterClustering.restart(dat, out)
+    Path(out).write_text(results)
+    Path(dat).write_text(first + comments + rows)
+    restarted = WaterClustering.restart(dat, out)
+    _assert_same_results(restarted, reference)
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        # floats for options that default to ints, ints among xi values
+        {
+            "kmeans_ang_cutoff": 120.0,
+            "FCW_angdiff_cutoff": 5.0,
+            "xiFCW": (0.03, 1),
+            "xiHCW": [1, 0.01],
+            "xiWCW": (1,),
+        },
+        # ints for options that default to floats; no water is found
+        {
+            "numbpct_oxygen": 1,
+            "numbpct_hyd_orient_analysis": 1,
+            "kmeans_inertia_cutoff": 1,
+            "other_waters_hyd_minsamp_pct": 1,
+            "weakly_explained": 1,
+        },
+    ],
+    ids=["floats", "ints"],
+)
+def test_restart_saves_options_as_the_run_did(tmp_path, monkeypatch, options):
+    out, dat = _checkpointed_files(tmp_path)
+    checkpoints = []
+
+    def kept_checkpoint(self, *args):
+        _save_intermediate_data(self, *args)
+        checkpoints.append(Path(dat).read_text())
+
+    with monkeypatch.context() as m:
+        m.setattr(WaterClustering, "_save_intermediate_data", kept_checkpoint)
+        wc = WaterClustering(
+            30,
+            water_types_to_find=["onlyO"],
+            output_file=out,
+            restart_data_file=dat,
+            **options,
+        )
+        # saved and read back, though oxygen clustering only uses numbpct_oxygen
+        wc.run(*_four_sites())
+    results = Path(out).read_bytes()
+    assert len(checkpoints) >= 2
+    for checkpoint in checkpoints:
+        Path(dat).write_text(checkpoint)
+        Path(out).unlink()
+        _assert_same_results(WaterClustering.restart(dat, out), wc)
+        assert Path(out).read_bytes() == results
+
+
+def test_errors_of_a_restarted_scan_are_not_relabelled(tmp_path, monkeypatch):
+    # only reading the files is: an error the clustering raises comes out as in
+    # a fresh run
+    _, dat, _ = _mid_run_checkpoint(tmp_path, monkeypatch)
+
+    def failing(self, *args):
+        msg = "from the clustering"
+        raise ValueError(msg)
+
+    monkeypatch.setattr(WaterClustering, "_analyze_oxygen_clustering", failing)
+    with pytest.raises(ValueError, match=r"^from the clustering$"):
+        WaterClustering.restart(dat)
 
 
 def _head(path):

@@ -63,6 +63,24 @@ def _append_new_result(
             print(water_type, *waterO, file=f)
 
 
+# the first line of a checkpoint (see WaterClustering.restart_cluster)
+_CHECKPOINT = "# ConservedWaterSearch checkpoint"
+
+
+def _is_checkpoint_line(line, whole=True):
+    """Whether ``line``, a file's first that is not blank, is a checkpoint's.
+
+    Also when edited (other case or spacing, a byte order mark, text added)
+    or, if the file ends in it (not ``whole``), cut short.
+    """
+    line = line.lstrip("\ufeff").rstrip("\n")
+    if "".join(line.casefold().replace("#", " ").split()).startswith(
+        "".join(_CHECKPOINT.casefold().replace("#", " ").split())
+    ):
+        return True
+    return not whole and line != "" and _CHECKPOINT.startswith(line)
+
+
 def read_results(
     fname: str | io.TextIOBase,
 ) -> tuple[list[str], list[np.ndarray], list[np.ndarray], list[np.ndarray]]:
@@ -93,14 +111,17 @@ def read_results(
     stream = isinstance(fname, io.TextIOBase)
     with contextlib.nullcontext(fname) if stream else open(fname) as f:
         # skip the 27 lines of clustering options
-        for k in range(27):
+        first = True
+        for _ in range(27):
             line = next(f, None)
             if line is None:
                 msg = f"{fname} is not a results file: fewer than 27 option lines"
                 raise ValueError(msg)
-            if k == 0 and line.startswith("# ConservedWaterSearch checkpoint"):
-                msg = f"{fname} is a checkpoint, not a results file"
-                raise ValueError(msg)
+            if first and line.strip():
+                first = False
+                if _is_checkpoint_line(line):
+                    msg = f"{fname} is a checkpoint, not a results file"
+                    raise ValueError(msg)
         water_type = []
         waterO = []
         waterH1 = []
