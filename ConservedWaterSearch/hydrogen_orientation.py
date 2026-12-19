@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import warnings
 from typing import Any
 
 try:
@@ -11,6 +12,7 @@ except ImportError:
 
 import numpy as np
 from sklearn.cluster import OPTICS, KMeans
+from sklearn.exceptions import ConvergenceWarning
 
 
 def hydrogen_orientation_analysis(
@@ -282,7 +284,7 @@ def find_fully_conserved_orientations(
     # fixed seed so the FCW analysis is reproducible from run to run
     kmeans = KMeans(n_clusters=2, n_init=10, random_state=0)
     # fit kmeans clustering
-    kmeans.fit(orientations)
+    __fit(kmeans, orientations)
     if len(kmeans.cluster_centers_) == 2:
         Kcv1 = kmeans.cluster_centers_[0]
         Kcv2 = kmeans.cluster_centers_[1]
@@ -314,7 +316,7 @@ def find_fully_conserved_orientations(
             msp = int(neioc * pct_size_buffer)
             msp = msp if msp >= 2 else 2
             cc = OPTICS(min_samples=msp, xi=xi, n_jobs=njobs)
-            cc.fit(orientations)
+            __fit(cc, orientations)
             labels = cc.labels_
             # Calculate number of elements in each cluster
             (values, counts) = np.unique(labels[labels != -1], return_counts=True)
@@ -518,7 +520,7 @@ def find_half_conserved_orientations(
         xi=xi,
         n_jobs=njobs,
     )
-    cc.fit(orientations)
+    __fit(cc, orientations)
     whole = __whole_xi_clusters(cc, orientations, angstd_cutoff)
     # lebels without -1
     labels = whole[whole != -1]
@@ -749,7 +751,7 @@ def find_weakly_conserved_orientations(
         xi=xi,
         n_jobs=njobs,
     )
-    cc.fit(orientations)
+    __fit(cc, orientations)
     weakly_conserved = []
     # lebels without -1
     labels = cc.labels_
@@ -1147,6 +1149,18 @@ def __whole_xi_clusters(
     whole = np.empty_like(labels)
     whole[cc.ordering_] = labels
     return whole
+
+
+def __fit(model: Any, orientations: np.ndarray) -> Any:
+    """The clustering model fitted to the orientations.
+
+    Identical orientations make no warning (k means finds fewer distinct
+    clusters, OPTICS divides zero reachabilities). Not ment for general usage.
+
+    """
+    with warnings.catch_warnings(), np.errstate(divide="ignore", invalid="ignore"):
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        return model.fit(orientations)
 
 
 def __spread(orientations: np.ndarray) -> float:

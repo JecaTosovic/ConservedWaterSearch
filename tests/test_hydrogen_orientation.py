@@ -1325,3 +1325,29 @@ def test_three_states_of_a_hydrogen_are_not_one_fcw(seed):
     )
     assert [r[2] for r in res] == ["HCW"] * 3
     assert max(min(_angle(r[1], d) for d in states) for r in res) < 1
+
+
+@pytest.mark.parametrize(
+    ("orientations", "types"),
+    [
+        (np.tile([A_DIR, B_DIR], (30, 1)), ["FCW"]),
+        (np.tile([A_DIR, -A_DIR], (30, 1)), []),
+        (np.tile(A_DIR, (60, 1)), []),
+        (
+            np.stack([_disc(A_DIR, 2, 8.0), _disc(B_DIR, 2, 8.0)], axis=1).reshape(
+                -1, 3
+            ),
+            ["FCW"],
+        ),
+    ],
+    ids=["identical", "antiparallel", "one-direction", "two-molecules"],
+)
+def test_degenerate_input_without_warnings(orientations, types):
+    # identical molecules are one FCW, as are two molecules of one state; no
+    # warning from the clusterings whatever the input
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = ConservedWaterSearch.hydrogen_orientation.hydrogen_orientation_analysis(
+            orientations
+        )
+    assert [r[2] for r in res] == types
