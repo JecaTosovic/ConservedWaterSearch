@@ -104,11 +104,11 @@ def _replacing(file_name):
 # first line of a checkpoint (see restart_cluster)
 _MARKER = "ConservedWaterSearch checkpoint"
 
-# the waters found and where the scan goes on: the second line of a checkpoint,
-# and the first of the data files development versions after 0.5.1 wrote, which a
-# check or digest of the results file, not read, may follow
+# the waters found, the rows left and where the scan goes on: the second line of
+# a checkpoint, and without the rows the first of the data files development
+# versions after 0.5.1 wrote, which a check or digest, not read, may follow
 _HELD = re.compile(
-    r"waters\s+(\d+)\s+(?:next\s+(\S+)\s+(\d+)|finished)"
+    r"waters\s+(\d+)\s+(?:rows\s+(\d+)\s+)?(?:next\s+(\S+)\s+(\d+)|finished)"
     r"(?:\s+(?:check|digest)\s+\w+)?\s*"
 )
 
@@ -701,23 +701,23 @@ class WaterClustering:
         ``restart_data_file``: the rows left to cluster, under comment lines
         (starting with ``#``) that hold all else a restart needs. The first is
         ``# ConservedWaterSearch checkpoint``, the second counts the waters
-        found, N, and says where the scan goes on:
-        ``# waters N next TYPE K``, with water type TYPE at index K of
-        ``min_samples``, or ``# waters N finished``. The options and the N
-        waters follow, as a results file holds them. A restart reads only
+        found, N, and the rows, M, and says where the scan goes on:
+        ``# waters N rows M next TYPE K``, with water type TYPE at index K of
+        ``min_samples``, or ``# waters N rows M finished``. The options and
+        the N waters follow, as a results file holds them. A restart reads only
         this file, so ``partial_results_file`` is not read and need not
         exist. It keeps the waters read and goes on where the run stopped, so
         it ends with the waters of the uninterrupted run, none lost or
         repeated; restarting a finished run adds nothing. A checkpoint that
-        cannot be read, or holds fewer than N waters, raises ``ValueError``
-        naming the file.
+        cannot be read, or does not hold N waters and M rows, raises
+        ``ValueError`` naming the file.
 
         Data files of earlier versions hold only the rows, and are restarted
         with ``partial_results_file``, from which the options and waters are
         read: every water read is kept and the scan starts over. Those of
         development versions after 0.5.1 start with a line such as the
-        second one above, perhaps followed by a check value, which is not
-        read: the first N waters of the results file are kept, a results file
+        second one above, without ``rows M`` and perhaps followed by a check
+        value, which is not read: the first N waters of the results file are kept, a results file
         with fewer is rejected, and the scan goes on as that line says. The
         restart saves its checkpoints in the format above.
 
@@ -744,7 +744,8 @@ class WaterClustering:
                 line.rstrip("\n")[2:]
                 for line in itertools.takewhile(lambda line: line.startswith("#"), f)
             ]
-        if header[:1] == [_MARKER]:
+        checkpoint = header[:1] == [_MARKER]
+        if checkpoint:
             # a checkpoint holds all a restart needs
             source, lines = partial_data_file, header[2:]
             held = header[1] if len(header) > 1 else ""
@@ -759,10 +760,12 @@ class WaterClustering:
         n_saved = position = None
         if held is not None:
             position = _HELD.fullmatch(held)
-            if position is None:
+            # a checkpoint counts its rows too
+            if position is None or (checkpoint and position[2] is None):
                 msg = (
                     f"{partial_data_file} has the line {f'# {held}'!r}, not"
-                    " '# waters N next TYPE K' or '# waters N finished'"
+                    f" '# waters N{' rows M' * checkpoint} next TYPE K' or"
+                    f" '# waters N{' rows M' * checkpoint} finished'"
                 )
                 raise ValueError(msg)
             n_saved = int(position[1])
@@ -771,6 +774,13 @@ class WaterClustering:
             # rows then pass through below without clustering
             warnings.filterwarnings("ignore", "loadtxt: input contained no data")
             data: np.ndarray = np.loadtxt(partial_data_file, ndmin=2)
+        if checkpoint and len(data) != int(position[2]):
+            msg = (
+                f"{partial_data_file} holds {len(data)} rows, not the"
+                f" {position[2]} its line '# waters' counts: it was cut short or"
+                " edited"
+            )
+            raise ValueError(msg)
         if data.shape[1] == 3:
             Odata: np.ndarray = data
             H1: np.ndarray | None = None
@@ -794,26 +804,31 @@ class WaterClustering:
                 raise ValueError(msg) from error
             # checked before the results loaded below replace the current ones
             Odata, H1, H2 = self._check_data(Odata, H1, H2)
-            if n_saved is not None and len(results[0]) < n_saved:
+            # an earlier version may have saved waters past the count to its
+            # results file; a checkpoint holds as many as it counts
+            found = len(results[0])
+            if n_saved is not None and (
+                found < n_saved or (checkpoint and found > n_saved)
+            ):
                 msg = (
-                    f"{source} holds {len(results[0])} waters, fewer than the"
-                    f" {n_saved} {partial_data_file} counts: a file was edited or"
-                    " the files are not of one run"
+                    f"{source} holds {found} waters, not the {n_saved}"
+                    f" {partial_data_file} counts: a file was edited or the files"
+                    " are not of one run"
                 )
                 raise ValueError(msg)
             # the water type and min_samples index are those of the options read
             types, start = self._scan_types(), (0, 0)
-            if position is not None and position[2] is None:
+            if position is not None and position[3] is None:
                 start = (len(types), 0)
             elif position is not None:
-                if position[2] not in types or int(position[3]) > len(self.min_samples):
+                if position[3] not in types or int(position[4]) > len(self.min_samples):
                     msg = (
-                        f"{partial_data_file} goes on with {position[2]} at"
-                        f" min_samples index {position[3]}, which the options in"
+                        f"{partial_data_file} goes on with {position[3]} at"
+                        f" min_samples index {position[4]}, which the options in"
                         f" {source} do not have"
                     )
                     raise ValueError(msg)
-                start = (types.index(position[2]), int(position[3]))
+                start = (types.index(position[3]), int(position[4]))
             # waters an earlier version wrote after its checkpoint have their rows
             # still in the data, so they are found again
             self._water_type, self._waterO, self._waterH1, self._waterH2 = (
@@ -1752,8 +1767,8 @@ class WaterClustering:
         """Save the checkpoint, then the results file, output only, from it.
 
         The checkpoint is the rows left under comment lines: the marker, the
-        number of waters and where the scan goes on (``position``, past the
-        last type when done), then the results file's text; so it is replaced,
+        number of waters and rows and where the scan goes on (``position``,
+        past the last type when done), then the results file's text; so it is replaced,
         whole, in one rename.
         """
         if self.restart_data_file is None and self.output_file is None:
@@ -1769,8 +1784,8 @@ class WaterClustering:
             types, (w, k) = self._scan_types(), position
             scan = f"next {types[w]} {k}" if w < len(types) else "finished"
             # savetxt starts each header line with "# ", which loadtxt skips
-            header = f"{_MARKER}\nwaters {len(self._waterO)} {scan}\n{text}"
-            header = header.rstrip("\n")
+            held = f"waters {len(self._waterO)} rows {len(data)} {scan}"
+            header = f"{_MARKER}\n{held}\n{text}".rstrip("\n")
             with _replacing(self.restart_data_file) as tmp_name:
                 np.savetxt(tmp_name, data, header=header)
         if self.output_file is not None:
