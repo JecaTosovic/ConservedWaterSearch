@@ -100,7 +100,8 @@ The easiest way to use CWS is by calling :code:`WaterClustering` class. The star
    # Number of snapshots
    Nsnap = 20
    # replace with your own data: coordinates extracted from the aligned trajectory
-   # (e.g. with WaterNetworkAnalysis), oxygens shape (N, 3), hydrogens shape (2N, 3)
+   # (e.g. with WaterNetworkAnalysis), oxygens shape (N, 3), hydrogens shape (2N, 3);
+   # the molecules may come in any order, the results do not depend on it
    Opos = np.loadtxt("oxygen_coordinates.dat")
    Hpos = np.loadtxt("hydrogen_coordinates.dat")
    wc = WaterClustering(nsnaps=Nsnap)
