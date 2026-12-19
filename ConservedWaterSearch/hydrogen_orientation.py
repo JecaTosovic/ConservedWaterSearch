@@ -448,7 +448,10 @@ def find_half_conserved_orientations(
     main direction, more of the other orientations lie within angstd_cutoff
     (of azimuth; the water's own spread when wider) of it than in the next
     twice that on either side, by more than 2.5 standard errors of a count
-    (7 orientations for a tight peak with nothing beside it).
+    (7 orientations for a tight peak with nothing beside it); another water
+    that is one state (its second hydrogen spreads no more than angstd_cutoff)
+    with a dip between it and this one is a peak of its own and does not count
+    as lying beside it.
     With no such peak the other
     hydrogen moves freely around the first: an HCW whose second hydrogen moves
     freely around the first is reported as one water with the second hydrogen
@@ -562,7 +565,6 @@ def find_half_conserved_orientations(
                     angstd_cutoff,
                 )
                 main = __unit(np.mean(orientations[labels == bestcand], axis=0))
-                others = orientations[labels != bestcand]
                 # waters whose other hydrogen is one direction (as the main one)
                 # and stands out on the cone; with none the other hydrogen moves
                 # freely around the first: one water whose second hydrogen is the
@@ -571,8 +573,22 @@ def find_half_conserved_orientations(
                 for w in waters:
                     second = orientations[np.isin(labels, w[1])]
                     spread = __spread(second)
+                    # a state with a dip between it and this one is a peak of its
+                    # own, not what lies beside this one
+                    apart = [
+                        k
+                        for v in waters
+                        if v is not w
+                        and __spread(orientations[np.isin(labels, v[1])])
+                        <= angstd_cutoff
+                        and not __one_peak(second, orientations[np.isin(labels, v[1])])
+                        for k in v[1]
+                    ]
+                    beside = orientations[
+                        (labels != bestcand) & ~np.isin(labels, apart)
+                    ]
                     if spread < 104.5 / 2 and __is_peak(
-                        others, second.mean(0), main, max(angstd_cutoff, spread)
+                        beside, second.mean(0), main, max(angstd_cutoff, spread)
                     ):
                         peaks.append(w)
                 for i, j in peaks or [([bestcand], [bestcand])]:

@@ -1067,6 +1067,24 @@ def test_states_on_the_cone_stay_waters(k):
     assert max(min(_angle(r[1], d) for d in states) for r in res) < 3
 
 
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_close_states_on_the_cone_stay_waters(seed):
+    # three states of 30 molecules scattered 2 deg, two of them 30 deg of
+    # azimuth apart: the near one is a peak of its own, not beside the other;
+    # three ordinary waters
+    states = [_along(0), _along(30), _along(180)]
+    h1 = _disc(A_DIR, 90, 2.0)
+    h2 = np.vstack([_disc(d, 30, 2.0) for d in states])
+    res = ConservedWaterSearch.hydrogen_orientation.hydrogen_orientation_analysis(
+        _molecules_in_order(h1, h2, seed)
+    )
+    assert [r[2] for r in res] == ["HCW"] * 3
+    assert sorted(
+        min(range(3), key=lambda j: _angle(r[1], states[j])) for r in res
+    ) == [0, 1, 2]
+    assert max(min(_angle(r[1], d) for d in states) for r in res) < 2
+
+
 def test_a_peak_and_a_diffuse_rest_give_the_peak():
     # 40 molecules with the second hydrogen in one state (scattered 3 deg), 60
     # with it evenly around the cone: the state alone, an ordinary water
