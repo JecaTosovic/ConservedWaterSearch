@@ -1081,6 +1081,21 @@ def test_scattered_umbrella_is_not_wcw():
         assert _is_umbrella(res)
 
 
+@pytest.mark.parametrize("seed", range(4))
+@pytest.mark.parametrize("n", [60, 100, 200])
+def test_umbrella_at_random_azimuths(n, seed):
+    # n molecules scattered 5 or 10 deg at random, the second hydrogen at random
+    # azimuths, in another order each: one HCW whose second hydrogen is the first
+    for sd in (5.0, 10.0):
+        rng = np.random.default_rng([97, n, int(sd), seed])
+        h1 = _spread(rng, A_DIR, n, sd)
+        h2 = np.array([_turned(B_DIR, A_DIR, a) for a in rng.uniform(0, 360, n)])
+        res = ConservedWaterSearch.hydrogen_orientation.hydrogen_orientation_analysis(
+            _molecules_in_order(h1, h2, seed)
+        )
+        assert _is_umbrella(res)
+
+
 @pytest.mark.parametrize("k", [2, 3, 4, 5])
 def test_states_on_the_cone_stay_waters(k):
     # k states of 20 molecules scattered 5 deg, evenly around the cone: k
@@ -1152,32 +1167,42 @@ def test_one_wide_state_stays_fcw(sd):
     assert max(min(_angle(h, d) for d in (A_DIR, B_DIR)) for h in res[0][:2]) < 2
 
 
-def test_a_peak_and_a_diffuse_rest_give_the_peak():
+@pytest.mark.parametrize("seed", range(10))
+def test_a_peak_and_a_diffuse_rest_give_the_peak(seed):
     # 40 molecules with the second hydrogen in one state (scattered 3 deg), 60
-    # with it evenly around the cone: the state alone, an ordinary water
+    # with it evenly around the cone: the state alone, an ordinary water, at the
+    # mean of its cluster, which can take in some of the rest within the peak's
+    # window (17 deg): within half of that of the state
     h1, h2 = _umbrella(60, 3.0)
     h1 = np.vstack([_disc(A_DIR, 40, 3.0), h1])
     h2 = np.vstack([_disc(B_DIR, 40, 3.0), h2])
     res = ConservedWaterSearch.hydrogen_orientation.hydrogen_orientation_analysis(
-        _molecules_in_order(h1, h2, 2)
+        _molecules_in_order(h1, h2, seed)
     )
     assert [r[2] for r in res] == ["HCW"]
-    assert _angle(res[0][1], B_DIR) < 5
+    assert not _is_umbrella(res)
+    assert _angle(res[0][0], A_DIR) < 1
+    assert _angle(res[0][1], B_DIR) < 8.5
 
 
+@pytest.mark.parametrize("seed", range(6))
 @pytest.mark.parametrize(("arc", "umbrella"), [(30, False), (270, True)])
-def test_one_arc_on_the_cone(arc, umbrella):
+def test_one_arc_on_the_cone(arc, umbrella, seed):
     # the second hydrogen evenly over an arc of the cone (100 molecules, 3 deg):
-    # 30 deg is one state, one water at its mean; 270 deg has no peak, one water
-    # whose second hydrogen is the first
+    # 30 deg is one state, one water (FCW or HCW, its hydrogens either way
+    # round) at the first hydrogen and the mean of the arc; 270 deg has no peak,
+    # one water whose second hydrogen is the first
     h1, h2 = _umbrella(100, 3.0, arc)
     res = ConservedWaterSearch.hydrogen_orientation.hydrogen_orientation_analysis(
-        _molecules_in_order(h1, h2, 0)
+        _molecules_in_order(h1, h2, seed)
     )
     assert len(res) == 1
     assert _is_umbrella(res) == umbrella
     if not umbrella:
-        assert _angle(res[0][1], h2.mean(0)) < 3
+        assert _pair_names(res, {"a": A_DIR, "b": h2.mean(0)}) == ["ab"]
+        assert (
+            max(min(_angle(h, d) for d in (A_DIR, h2.mean(0))) for h in res[0][:2]) < 3
+        )
 
 
 def test_umbrella_through_water_clustering(tmp_path):
