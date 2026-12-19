@@ -63,7 +63,7 @@ def _append_new_result(
             print(water_type, *waterO, file=f)
 
 
-# the first line of a checkpoint (see WaterClustering.restart_cluster)
+# the first line of a checkpoint (see WaterClustering.restart)
 _CHECKPOINT = "# ConservedWaterSearch checkpoint"
 
 
