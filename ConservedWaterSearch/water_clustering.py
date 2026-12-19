@@ -47,13 +47,10 @@ from ConservedWaterSearch.utils import (
 
 # xis OPTICS scans in multi-stage reclustering unless others are given
 _DEFAULT_XIS = (0.1, 0.05, 0.01, 0.005, 0.001, 0.0005, 0.0001, 1e-05)
-# HDBSCAN cluster_selection_epsilon (Angstrom) a lone site is refit with. A lone
-# site of 30 points is taken whole up to sigma 0.3 A; at 0.5 A single clustering
-# takes 29 of them on average, MSRC and QMSRC the first refit in the size window,
-# 26; at 0.7 A MSRC and QMSRC only its core of about 25, and single clustering
-# mostly misses it. Larger values report more waters in diffuse leftovers (2.0
-# already reports some)
+
+# HDBSCAN cluster_selection_epsilon (Angstrom) a lone site is refit with.
 _SITE_EPSILON = 2.0
+
 # largest RMS radius (Angstrom) of an oxygen cluster taken as a water: sites of
 # sigma up to 1 A stay below 2; of noise taken as a water, only that spread over
 # more than about 8 A goes above
