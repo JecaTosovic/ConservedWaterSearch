@@ -123,6 +123,15 @@ def _read_count(text):
     return {"True": 1, "False": 0}[text] if text in ("True", "False") else int(text)
 
 
+def _read_number(text):
+    """A number option line of a results file: an int if written as one."""
+    # so a restart saves it as the run did, 120 and not 120.0
+    try:
+        return int(text)
+    except ValueError:
+        return float(text)
+
+
 class WaterClustering:
     """Class for performing water clustering.
 
@@ -915,18 +924,18 @@ class WaterClustering:
         # older versions saved grids down to 1 or 0, which OPTICS rejects
         self.min_samples = [int(i) for i in lines[4].split() if int(i) >= 2]
         self.xis = tuple([float(i) for i in lines[5].split(" ")])
-        self.numbpct_oxygen = float(lines[6])
+        self.numbpct_oxygen = _read_number(lines[6])
         self.normalize_orientations = lines[7].strip() == "True"
-        self.numbpct_hyd_orient_analysis = float(lines[8])
-        self.kmeans_ang_cutoff = float(lines[9])
-        self.kmeans_inertia_cutoff = float(lines[10])
-        self.conserved_angdiff_cutoff = float(lines[11])
-        self.conserved_angstd_cutoff = float(lines[12])
-        self.other_waters_hyd_minsamp_pct = float(lines[13])
-        self.noncon_angdiff_cutoff = float(lines[14])
-        self.halfcon_angstd_cutoff = float(lines[15])
-        self.weakly_angstd_cutoff = float(lines[16])
-        self.weakly_explained = float(lines[17])
+        self.numbpct_hyd_orient_analysis = _read_number(lines[8])
+        self.kmeans_ang_cutoff = _read_number(lines[9])
+        self.kmeans_inertia_cutoff = _read_number(lines[10])
+        self.conserved_angdiff_cutoff = _read_number(lines[11])
+        self.conserved_angstd_cutoff = _read_number(lines[12])
+        self.other_waters_hyd_minsamp_pct = _read_number(lines[13])
+        self.noncon_angdiff_cutoff = _read_number(lines[14])
+        self.halfcon_angstd_cutoff = _read_number(lines[15])
+        self.weakly_angstd_cutoff = _read_number(lines[16])
+        self.weakly_explained = _read_number(lines[17])
         self.xiFCW = tuple([float(i) for i in lines[18].split(" ")])
         self.xiHCW = tuple([float(i) for i in lines[19].split(" ")])
         self.xiWCW = tuple([float(i) for i in lines[20].split(" ")])

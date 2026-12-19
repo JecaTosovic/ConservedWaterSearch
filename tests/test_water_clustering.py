@@ -3112,6 +3112,7 @@ def test_restart_from_any_checkpoint_ends_as_the_run(tmp_path, monkeypatch, meth
         m.setattr(WaterClustering, "_save_intermediate_data", kept_checkpoint)
         wc = WaterClustering(30, output_file=out, restart_data_file=dat)
         getattr(wc, method)(*data, clustering_algorithm="HDBSCAN")
+    results = Path(out).read_bytes()
     # the first as the scan starts, then one after each water found and one of
     # the finished run, from which a restart adds nothing
     assert len(checkpoints) >= 2
@@ -3129,7 +3130,8 @@ def test_restart_from_any_checkpoint_ends_as_the_run(tmp_path, monkeypatch, meth
                 except _SimulatedCrashError:
                     pass
         _assert_same_results(restart(), wc)
-        assert read_results(out)[0] == wc.water_type
+        # options too are saved as the run saved them
+        assert Path(out).read_bytes() == results
 
 
 def test_hdbscan_gpu_gets_rows_in_one_order(monkeypatch):
