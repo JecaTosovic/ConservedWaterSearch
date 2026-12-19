@@ -1284,7 +1284,9 @@ def test_restart_cluster_missing_files(tmp_path):
     with pytest.raises(FileNotFoundError, match="data file not found"):
         wc.restart_cluster(out, dat)
     np.savetxt(dat, np.ones((1, 9)))
-    with pytest.raises(FileNotFoundError, match="partial results file not found"):
+    # a data file of an earlier version, which needs it
+    match = f"partial results file not found: {re.escape(out)}, which {re.escape(dat)}"
+    with pytest.raises(FileNotFoundError, match=match):
         wc.restart_cluster(out, dat)
 
 
@@ -2137,14 +2139,17 @@ def test_rejected_restart_leaves_instance_unchanged(tmp_path, monkeypatch, rejec
     error, match = {
         "no_cuml": (ImportError, "requires cuML"),
         "cuml_limit": (ValueError, "min_samples up to 1024"),
-        "columns": (ValueError, r"H1 must have shape \(N, 3\)"),
+        "columns": (ValueError, "rows are not all of 3 or 9 finite numbers"),
         "hydrogens": (ValueError, "H1 and H2 have to be provided"),
-        "result_line": (ValueError, "could not convert string to float: 'x'"),
+        "result_line": (
+            ValueError,
+            rf"from {re.escape(out)} with .*could not convert string to float: 'x'",
+        ),
         # one water in the results file, two when the data file was saved
-        "fewer_waters": (ValueError, "holds 1 waters, not the 2"),
+        "fewer_waters": (ValueError, "the waters read are 1, not the 2"),
         "position_type": (ValueError, "goes on with onlyO at min_samples index 0,"),
         "position_index": (ValueError, "goes on with WCW at min_samples index 999,"),
-    }.get(rejected, (ValueError, r"has the line '# waters[^']*', not '# waters N next"))
+    }.get(rejected, (ValueError, r"the line '# waters[^']*' is not '# waters N next"))
     with pytest.raises(error, match=match):
         wc.restart_cluster(out, dat)
     _assert_state(wc, before)
@@ -2571,20 +2576,143 @@ def test_restart_rejects_a_checkpoint_with_other_rows(tmp_path, monkeypatch, edi
             "True ",
             *lines[27:],
         ],
-        None,
     ],
-    ids=["njobs and verbose", "written otherwise", "CRLF"],
+    ids=["njobs and verbose", "written otherwise"],
 )
 def test_restart_reads_options_written_otherwise(tmp_path, edit):
     out, dat, wc = _finished_pair(tmp_path)
-    if edit is None:
-        Path(dat).write_bytes(Path(dat).read_bytes().replace(b"\n", b"\r\n"))
-    else:
-        _edit_options(dat, edit)
+    _edit_options(dat, edit)
     restarted = WaterClustering.create_from_files_and_restart(out, dat)
     _assert_same_results(restarted, wc)
     flags = ("restart_after_find", "normalize_orientations", "plotreach", "plotend")
     assert [getattr(restarted, flag) for flag in flags] == [True] * 4
+
+
+def _mid_run_checkpoint(tmp_path, monkeypatch):
+    """A checkpoint of MSRC on _four_sites after its first water, and the run."""
+    data = _four_sites()
+    reference = WaterClustering(30)
+    reference.multi_stage_reclustering(*data)
+    out, dat = _checkpointed_files(tmp_path)
+    wc = WaterClustering(30, restart_data_file=dat)
+    _run_until_first_checkpoint(monkeypatch, wc.multi_stage_reclustering, *data)
+    return out, dat, reference
+
+
+def _first_row(text, edit):
+    lines = text.split("\n")
+    k = sum(line.startswith("#") for line in lines)
+    fields = lines[k].split()
+    return "\n".join([*lines[:k], " ".join(edit(fields)), *lines[k + 1 :]])
+
+
+# edits of the text of a checkpoint as an editor or a copy may leave it
+_WRITTEN_OTHERWISE = {
+    "CRLF": lambda text: text.replace("\n", "\r\n"),
+    "byte order mark": lambda text: "\ufeff" + text,
+    "blank lines above": lambda text: "\n \n" + text,
+    "spaces after the counts": lambda text: re.sub(
+        "(# waters .*)\n", "\\1 \t \n", text, count=1
+    ),
+    "comment among the rows": lambda text: _first_row(
+        text, lambda fields: [*fields, "\n# FCW 1 2 3\n#"]
+    ),
+    "blank line among the rows": lambda text: _first_row(
+        text, lambda fields: [*fields, "\n"]
+    ),
+}
+
+
+@pytest.mark.parametrize("edit", _WRITTEN_OTHERWISE)
+def test_restart_from_a_checkpoint_written_otherwise(tmp_path, monkeypatch, edit):
+    out, dat, reference = _mid_run_checkpoint(tmp_path, monkeypatch)
+    text = _WRITTEN_OTHERWISE[edit](Path(dat).read_text())
+    Path(dat).write_bytes(text.encode())
+    wc = WaterClustering(30)
+    wc.restart_cluster(out, dat)
+    _assert_same_results(wc, reference)
+
+
+def _option(k, value):
+    def edit(text):
+        lines = text.split("\n")
+        return "\n".join([*lines[: 2 + k], f"# {value}", *lines[3 + k :]])
+
+    return edit
+
+
+# what is wrong with a damaged checkpoint, as the error says it
+_DAMAGED = {
+    "row cut short": (lambda text: text[:-40], "a row is cut short or not all numbers"),
+    "row not numbers": (
+        lambda text: _first_row(text, lambda fields: ["abc", *fields[1:]]),
+        "a row is cut short or not all numbers",
+    ),
+    "nan in a row": (
+        lambda text: _first_row(text, lambda fields: ["nan", *fields[1:]]),
+        "rows are not all of 3 or 9 finite numbers",
+    ),
+    "rows of 4 numbers": (
+        lambda text: "\n".join(
+            line if line.startswith("#") else " ".join(line.split()[:4])
+            for line in text.split("\n")
+        ),
+        "rows are not all of 3 or 9 finite numbers",
+    ),
+    "header cut": (
+        lambda text: "\n".join(
+            line
+            for k, line in enumerate(text.split("\n"))
+            if k < 10 or not line.startswith("#")
+        ),
+        "an option or water line is missing or cut short",
+    ),
+    "water line cut short": (
+        lambda text: re.sub("\n# FCW [-0-9][^\n]*", "\n# FCW 1.0", text, count=1),
+        "an option or water line is missing or cut short",
+    ),
+    "marker with a trailing space": (
+        lambda text: text.replace("checkpoint\n", "checkpoint \n", 1),
+        "it starts with '# ConservedWaterSearch checkpoint ', not",
+    ),
+    "marker in other case": (
+        lambda text: text.replace("ConservedWaterSearch", "conservedwatersearch", 1),
+        "it starts with '# conservedwatersearch checkpoint', not",
+    ),
+    "marker without its space": (
+        lambda text: text.replace("# ", "#", 1),
+        "it starts with '#ConservedWaterSearch checkpoint', not",
+    ),
+    "comment above the marker": (
+        lambda text: "# my run\n" + text,
+        "it starts with '# my run', not",
+    ),
+    "marker only": (
+        lambda text: _MARKER,
+        "the line '# ' is not '# waters N rows M next TYPE K'",
+    ),
+    "not text": (
+        lambda text: text[:200] + "\udcff",
+        "it is not text",
+    ),
+    "nsnaps 0": (_option(0, "0"), "nsnaps must be positive, got 0"),
+    "nsnaps negative": (_option(0, "-5"), "nsnaps must be positive, got -5"),
+    "numbpct_oxygen 5": (_option(6, "5"), "max_cluster_size"),
+}
+
+
+@pytest.mark.parametrize("edit", _DAMAGED)
+def test_restart_says_what_is_wrong_with_a_damaged_checkpoint(
+    tmp_path, monkeypatch, edit
+):
+    out, dat, _ = _mid_run_checkpoint(tmp_path, monkeypatch)
+    damage, why = _DAMAGED[edit]
+    text = damage(Path(dat).read_text())
+    Path(dat).write_bytes(text.encode(errors="surrogateescape"))
+    with pytest.raises(ValueError, match=f"^cannot restart from {re.escape(dat)}: "):
+        WaterClustering(30).restart_cluster(out, dat)
+    with pytest.raises(ValueError, match=re.escape(why)):
+        WaterClustering(30).restart_cluster(out, dat)
 
 
 def _head(path):
