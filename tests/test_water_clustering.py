@@ -2865,9 +2865,12 @@ def test_checkpoint_cut_in_its_first_line_is_no_data_file(tmp_path, monkeypatch,
     Path(dat).write_text(text[:cut])
     with pytest.raises(ValueError, match=f"^cannot restart from {re.escape(dat)}: "):
         WaterClustering(30).restart_cluster(out, dat)
-    # an empty data file stays one of an earlier version
-    Path(dat).write_text("")
-    assert WaterClustering.create_from_files_and_restart(out, dat).water_type == []
+    # an empty data file stays one of an earlier version, as does one that ends
+    # in a comment line under another
+    for text in ("", "# my run\n#"):
+        Path(dat).write_text(text)
+        restarted = WaterClustering.create_from_files_and_restart(out, dat)
+        assert restarted.water_type == []
 
 
 @pytest.mark.parametrize(
@@ -2877,6 +2880,7 @@ def test_checkpoint_cut_in_its_first_line_is_no_data_file(tmp_path, monkeypatch,
         "# a\n\n# b\n",
         "# a\n  # b\n",
         "#\n#\n#\n",
+        "#\n",
         "# Conserved waters of run 7\n# more\n",
         "# ConservedWaterSearch checkpoints of run 7\n",
         "# conserved water search checkpoint data, run 7\n",
@@ -3006,6 +3010,32 @@ def test_restart_from_a_data_file_named_as_compressed(tmp_path, monkeypatch):
     _assert_same_results(
         WaterClustering.create_from_files_and_restart(out, dat), reference
     )
+
+
+@pytest.mark.parametrize("header", ["none", "development"])
+def test_restart_from_data_file_of_earlier_versions_after_a_byte_order_mark(
+    tmp_path, monkeypatch, header
+):
+    # and blank lines, before the rows or the line of a development version
+    out, dat = _checkpointed_files(tmp_path)
+    wc = WaterClustering(30, output_file=out, restart_data_file=dat)
+    _run_until_first_checkpoint(
+        monkeypatch, wc.multi_stage_reclustering, *_four_sites()
+    )
+    first = f"{_held(dat)}\n" if header == "development" else ""
+    np.savetxt(dat, np.loadtxt(dat))
+    # a water past the count, which only a development version's line drops
+    results = Path(out).read_text() + "FCW 0 0 0 1 0 0 0 1 0\n"
+    rows = Path(dat).read_text()
+    Path(out).write_text(results)
+    Path(dat).write_text(first + rows)
+    reference = WaterClustering.create_from_files_and_restart(out, dat)
+    Path(out).write_text(results)
+    Path(dat).write_text(
+        "\ufeff" + ("\n\n" if header == "development" else "") + first + rows
+    )
+    restarted = WaterClustering.create_from_files_and_restart(out, dat)
+    _assert_same_results(restarted, reference)
 
 
 def _head(path):
