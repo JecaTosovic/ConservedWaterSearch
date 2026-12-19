@@ -792,20 +792,20 @@ def test_read_only_results_file_is_kept(tmp_path):
         wc.multi_stage_reclustering(Odata, H1, H2, clustering_algorithm="HDBSCAN")
     assert out.read_text() == "old\n"
     assert os.listdir(tmp_path) == ["results.dat"]
-    # the checkpoint, saved first, is not
+    # nor is a checkpoint saved, which would replace an earlier one
     dat = tmp_path / "data.dat"
+    dat.write_text("earlier\n")
     wc = WaterClustering(30, output_file=str(out), restart_data_file=str(dat))
     with pytest.raises(PermissionError, match=r"results\.dat is not writable"):
         wc.multi_stage_reclustering(Odata, H1, H2, clustering_algorithm="HDBSCAN")
-    checkpoint = dat.read_text()
-    assert _held(dat) == "# waters 0 next FCW 0"
+    assert dat.read_text() == "earlier\n"
     # nor a read-only data file
     out.chmod(0o644)
     dat.chmod(0o444)
     with pytest.raises(PermissionError, match=r"data\.dat is not writable"):
         wc.multi_stage_reclustering(Odata, H1, H2, clustering_algorithm="HDBSCAN")
     assert out.read_text() == "old\n"
-    assert dat.read_text() == checkpoint
+    assert dat.read_text() == "earlier\n"
     assert sorted(os.listdir(tmp_path)) == ["data.dat", "results.dat"]
 
 
@@ -823,37 +823,89 @@ def _failing_open(after):
     return failing
 
 
-@pytest.mark.parametrize("failure", ["no directory", "a directory", "disk full"])
-def test_failing_results_file_keeps_the_checkpoint(tmp_path, monkeypatch, failure):
-    # the results file, output only, is saved after the checkpoint: failing to
-    # save it leaves the checkpoint whole, and a restart from it ends as the run
-    data = _four_sites()
-    reference = WaterClustering(30)
-    reference.multi_stage_reclustering(*data)
-    out, dat = _checkpointed_files(tmp_path)
+@pytest.mark.parametrize("failure", ["no directory", "a directory", "read-only"])
+@pytest.mark.parametrize("start", ["run", "restart"])
+def test_results_file_that_cannot_be_written_is_refused_first(
+    tmp_path, monkeypatch, start, failure
+):
+    # before a checkpoint replaces the one an earlier run left under its name
+    earlier = str(tmp_path / "earlier.dat")
+    out, dat, reference = _mid_run_checkpoint(tmp_path, monkeypatch)
+    shutil.copy(dat, earlier)
     if failure == "no directory":
         out = str(tmp_path / "missing" / "results.dat")
     elif failure == "a directory":
         os.mkdir(out)
-    match = {"no directory": "No such file", "a directory": "is a directory"}
+    elif os.name != "posix" or os.geteuid() == 0:
+        pytest.skip("POSIX file modes; root may write read-only files")
+    else:
+        Path(out).write_text("old\n")
+        os.chmod(out, 0o444)
+    wc = WaterClustering(30, output_file=out, restart_data_file=dat)
+    begin = functools.partial(wc.multi_stage_reclustering, *_other_rows())
+    if start == "restart":
+        begin = functools.partial(wc.restart_cluster, out, earlier)
+    match = {"no directory": "is no directory", "a directory": "is a directory"}
+    with pytest.raises(OSError, match=match.get(failure, "is not writable")):
+        begin()
+    assert Path(dat).read_bytes() == Path(earlier).read_bytes()
+    wc = WaterClustering(30)
+    wc.restart_cluster(out, dat)
+    _assert_same_results(wc, reference)
+
+
+def test_failing_results_file_keeps_the_checkpoint(tmp_path, monkeypatch):
+    # a full disk cannot be foreseen: the results file, output only, is saved
+    # after the checkpoint, which failing to save it leaves whole, so a restart
+    # from it ends as the run
+    data = _four_sites()
+    reference = WaterClustering(30)
+    reference.multi_stage_reclustering(*data)
+    out, dat = _checkpointed_files(tmp_path)
     with monkeypatch.context() as m:
         # at the third checkpoint, two waters in: its first opening of three
         m.setattr(builtins, "open", _failing_open(6))
         wc = WaterClustering(30, output_file=out, restart_data_file=dat)
-        with pytest.raises(OSError, match=match.get(failure, "No space left")):
+        with pytest.raises(OSError, match="No space left"):
             wc.multi_stage_reclustering(*data)
-    held = _held(dat)
     assert not [name for name in os.listdir(tmp_path) if name.endswith(".tmp")]
-    if failure == "disk full":
-        # one checkpoint behind
-        saved = read_results(out)[0]
-        assert 0 < len(saved) < int(held.split()[2])
-        assert saved == reference.water_type[: len(saved)]
-    else:
-        assert held == "# waters 0 next FCW 0"
+    # one checkpoint behind
+    saved = read_results(out)[0]
+    assert 0 < len(saved) < int(_held(dat).split()[2])
+    assert saved == reference.water_type[: len(saved)]
     wc = WaterClustering(30)
     wc.restart_cluster(out, dat)
     _assert_same_results(wc, reference)
+
+
+@pytest.mark.parametrize("named", ["as read", "relative", "through a link", "tmp twin"])
+def test_output_file_over_the_checkpoint_read_is_refused(tmp_path, monkeypatch, named):
+    # without restart_data_file, it would replace the only checkpoint
+    out, dat, reference = _mid_run_checkpoint(tmp_path, monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    read, output_file = dat, {"relative": "data.dat", "through a link": "link.dat"}
+    output_file = output_file.get(named, dat)
+    if named == "through a link":
+        try:
+            Path("link.dat").symlink_to("data.dat")
+        except (OSError, NotImplementedError):
+            pytest.skip("symlinks not supported")
+    elif named == "tmp twin":
+        read = f"{dat}.tmp"
+        os.rename(dat, read)
+    files = {name: path.read_bytes() for name, path in _files(tmp_path)}
+    wc = WaterClustering(30, output_file=output_file)
+    before = _state(wc)
+    with pytest.raises(ValueError, match=f"would replace {re.escape(repr(read))}"):
+        wc.restart_cluster(out, read)
+    _assert_state(wc, before)
+    assert {name: path.read_bytes() for name, path in _files(tmp_path)} == files
+    # it may, if a checkpoint is saved elsewhere
+    other = str(tmp_path / "other.dat")
+    wc = WaterClustering(30, output_file=output_file, restart_data_file=other)
+    wc.restart_cluster(out, read)
+    _assert_same_results(wc, reference)
+    _assert_same_results(WaterClustering.create_from_files_and_restart(out, other), wc)
 
 
 def test_scalar_xis_are_wrapped():

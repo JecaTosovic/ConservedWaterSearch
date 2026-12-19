@@ -65,6 +65,10 @@ def _is_int(value) -> bool:
 def _writable(file_name):
     """Return ``file_name``, symlinks resolved, raising if a file cannot replace it."""
     file_name = os.path.realpath(file_name)
+    directory = os.path.dirname(file_name)
+    if not os.path.isdir(directory):
+        msg = f"{file_name} cannot be written: {directory} is no directory"
+        raise FileNotFoundError(msg)
     # os.replace and os.remove only need a writable directory, so would bypass this
     if os.path.exists(file_name) and not os.access(file_name, os.W_OK):
         msg = f"{file_name} is not writable"
@@ -327,7 +331,9 @@ class WaterClustering:
                 checkpoint, or without ``restart_data_file`` when a scan
                 starts and after each water found. It is output only: a
                 restart does not read it (unless from a data file of an
-                earlier version), and rewrites it. Defaults to None.
+                earlier version), and rewrites it. One that cannot be written
+                (read-only, a directory, or in none) is refused when a run or
+                restart starts, before anything is saved. Defaults to None.
         """
         if isinstance(xiFCW, float):
             xiFCW = (xiFCW,)
@@ -725,10 +731,11 @@ class WaterClustering:
 
         If ``output_file`` or ``restart_data_file`` is set, it is overwritten
         with all results or a checkpoint as clustering proceeds;
-        ``restart_data_file`` may be the checkpoint read. The options read
-        become the values the run methods use for arguments left as
-        ``None``. If the files are rejected, also for file names
-        :py:meth:`__init__` refuses, the instance is left unchanged.
+        ``restart_data_file`` may be the checkpoint read, and ``output_file``
+        only if ``restart_data_file`` is set, else ``ValueError`` is raised.
+        The options read become the values the run methods use for arguments
+        left as ``None``. If the files, or the names to save to, are rejected
+        before the scan starts, the instance is left unchanged.
 
         Args:
             partial_data_file (str): File name of the checkpoint, or the
@@ -736,7 +743,7 @@ class WaterClustering:
             partial_results_file (str): File name of the results file,
                 read only with a data file of an earlier version.
         """
-        self._check_file_names()
+        self._check_file_names(partial_data_file)
         if not os.path.isfile(partial_data_file):
             msg = f"data file not found: {partial_data_file}"
             raise FileNotFoundError(msg)
@@ -1829,18 +1836,30 @@ class WaterClustering:
             with _replacing(self.output_file) as tmp_name, open(tmp_name, "w") as f:
                 f.write(text)
 
-    def _check_file_names(self):
+    def _check_file_names(self, read=None):
         # each file is written under its name with .tmp appended, then renamed, so
-        # neither may replace the other
-        if self.output_file is None or self.restart_data_file is None:
+        # neither may replace the other, nor output_file the data file a restart
+        # reads when no checkpoint is saved; and a results file that cannot be
+        # written is refused before a checkpoint replaces an earlier one
+        if self.output_file is None:
             return
-        out, dat = map(os.path.realpath, (self.output_file, self.restart_data_file))
+        _writable(self.output_file)
+        dat = self.restart_data_file if self.restart_data_file is not None else read
+        if dat is None:
+            return
+        out, dat = map(os.path.realpath, (self.output_file, dat))
         if dat in (out, f"{out}.tmp") or out == f"{dat}.tmp":
             msg = (
                 f"output_file {self.output_file!r} and restart_data_file"
                 f" {self.restart_data_file!r} must be two files, neither named as"
                 " the other with .tmp appended"
             )
+            if self.restart_data_file is None:
+                msg = (
+                    f"output_file {self.output_file!r} would replace {read!r}, the"
+                    " data file this restart reads, and without restart_data_file"
+                    " no checkpoint is saved instead"
+                )
             raise ValueError(msg)
 
     def _scan_types(self):
