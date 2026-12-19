@@ -229,10 +229,8 @@ def find_fully_conserved_orientations(
     with low inertia and required angle between the clusters. Afterwards
     more rigorous check is carried out with OPTICS clustering where
     again the spread of orientations and angle is considered. Each of
-    the two OPTICS clusters must also be one peak: split in two by k
-    means, its halves have no dip between them (see
-    find_half_conserved_orientations), so that two close states of a
-    hydrogen are two waters, not one wide FCW.
+    the two OPTICS clusters must also be one peak, with no dip inside,
+    so that two or more close states of a hydrogen are not one wide FCW.
 
     Args:
         orientations (np.ndarray): array of hydrogen
@@ -357,7 +355,7 @@ def find_fully_conserved_orientations(
                         # each hydrogen one peak: two close states of it, a dip
                         # between them, are two waters, not one wide FCW
                         and all(
-                            __one_peak(*__halves(orientations[labels == k]))
+                            len(__lumps(orientations[labels == k])) == 1
                             for k in (biggest, secondbiggest)
                         )
                     ):
@@ -1151,16 +1149,6 @@ def __whole_xi_clusters(
     return whole
 
 
-def __halves(orientations: np.ndarray) -> tuple:
-    """The orientations split in two by k means.
-
-    Not ment for general usage.
-
-    """
-    kmeans = KMeans(n_clusters=2, n_init=10, random_state=0).fit(orientations)
-    return orientations[kmeans.labels_ == 0], orientations[kmeans.labels_ == 1]
-
-
 def __spread(orientations: np.ndarray) -> float:
     """Rms angle (deg) of orientations to their mean direction.
 
@@ -1342,6 +1330,16 @@ def __is_peak(
 def __one_peak(x: np.ndarray, y: np.ndarray) -> bool:
     """Whether the orientations x and y form one peak rather than two.
 
+    Neither may have a dip inside (see :py:func:`__lumps`), and there is no
+    dip between them (see :py:func:`__no_dip`). Not ment for general usage.
+
+    """
+    return __no_dip(x, y) and len(__lumps(x)) == 1 and len(__lumps(y)) == 1
+
+
+def __no_dip(x: np.ndarray, y: np.ndarray) -> bool:
+    """Whether there is no dip between the orientations x and y.
+
     Along the line through their mean directions, two peaks have a lower
     density at the midpoint than at either mean, by more than two standard
     errors of a count (the density is a count of orientations near a point:
@@ -1359,11 +1357,42 @@ def __one_peak(x: np.ndarray, y: np.ndarray) -> bool:
     t = (np.vstack([x, y]) - mx) @ axis / (axis @ axis)
     # x is at 0 along the line, y at 1
     spread = np.sqrt(np.mean((t - np.repeat([0.0, 1.0], [len(x), len(y)])) ** 2))
-    if not spread:
-        return False
-    h = 1.06 * spread * len(t) ** -0.2
+    # x and y each all one direction: the counts alone decide
+    h = 1.06 * spread * len(t) ** -0.2 or 1e-9
     mid, *ends = (np.sum(np.exp(-0.5 * ((t - c) / h) ** 2)) for c in (0.5, 0, 1))
     return min(ends) - mid <= 2 * np.sqrt(min(ends) + mid)
+
+
+def __lumps(orientations: np.ndarray) -> list:
+    """The orientations split into lumps with no dip inside: index arrays.
+
+    The orientations are cut in two where a one dimensional k means along
+    their main axis cuts them; the two parts are split again in the same way,
+    until the two parts of a cut have no dip between them (see
+    :py:func:`__no_dip`) and neither has a dip inside. Not ment for general
+    usage.
+
+    """
+    x = __unit(orientations)
+
+    def split(i):
+        if len(i) < 2:
+            return [i]
+        centred = x[i] - x[i].mean(0)
+        t = centred @ np.linalg.svd(centred, full_matrices=False)[2][0]
+        order = i[np.argsort(t)]
+        t = np.sort(t)
+        # cut with the least sum of squares about the two part means
+        k = np.arange(1, len(t))
+        s, s2 = np.cumsum(t)[:-1], np.cumsum(t**2)[:-1]
+        ss = s2 - s**2 / k + (t @ t - s2) - (t.sum() - s) ** 2 / (len(t) - k)
+        a, b = order[: np.argmin(ss) + 1], order[np.argmin(ss) + 1 :]
+        if __angles_to_mean_direction(x[a].mean(0), x[b], True) < 5:
+            return [i]
+        parts = split(a) + split(b)
+        return [i] if len(parts) == 2 and __no_dip(x[a], x[b]) else parts
+
+    return split(np.arange(len(x)))
 
 
 def __angles_to_mean_direction(

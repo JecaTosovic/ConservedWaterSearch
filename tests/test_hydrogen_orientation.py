@@ -1256,3 +1256,72 @@ def test_a_state_is_not_one_water_with_orientations_all_around_it(monkeypatch):
     assert [r[2] for r in res] == ["HCW"]
     assert not _is_umbrella(res)
     assert _angle(res[0][1], B_DIR) < 1
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2, 3])
+@pytest.mark.parametrize("step", [12, 15, 20])
+def test_three_close_states_and_one_opposite_are_four_waters(step, seed):
+    # the second hydrogen in three states step deg of azimuth apart one after
+    # the other and one opposite (20 molecules each, scattered 2 deg): no two
+    # of the three are one peak, so four waters, one at each state
+    states = [_along(step * k) for k in range(3)] + [_along(180)]
+    h1 = _disc(A_DIR, 80, 2.0)
+    h2 = np.vstack([_disc(d, 20, 2.0) for d in states])
+    res = ConservedWaterSearch.hydrogen_orientation.hydrogen_orientation_analysis(
+        _molecules_in_order(h1, h2, seed)
+    )
+    assert [r[2] for r in res] == ["HCW"] * 4
+    assert sorted(
+        min(range(4), key=lambda j: _angle(r[1], states[j])) for r in res
+    ) == [0, 1, 2, 3]
+    assert max(min(_angle(r[1], d) for d in states) for r in res) < 1
+
+
+@pytest.mark.parametrize("seed", [0, 1])
+@pytest.mark.parametrize("step", [12, 15])
+def test_four_close_states_are_four_waters(step, seed):
+    # as above, four states one after the other and nothing opposite, FCW not
+    # searched
+    states = [_along(step * k) for k in range(4)]
+    h1 = _disc(A_DIR, 80, 2.0)
+    h2 = np.vstack([_disc(d, 20, 2.0) for d in states])
+    res = ConservedWaterSearch.hydrogen_orientation.hydrogen_orientation_analysis(
+        _molecules_in_order(h1, h2, seed), which=("HCW", "WCW")
+    )
+    assert sorted(
+        min(range(4), key=lambda j: _angle(r[1], states[j])) for r in res
+    ) == [0, 1, 2, 3]
+
+
+def test_orientations_with_a_dip_inside_are_not_one_peak():
+    # lumps A, B, C, D of 30 scattered 1.5 deg, 20 deg apart one after the
+    # other: no union of them is one peak with another, whichever way cut
+    ho = ConservedWaterSearch.hydrogen_orientation
+    one_peak, lumps = ho.__dict__["__one_peak"], ho.__dict__["__lumps"]
+    a, b, c, d = (_disc(_along(20 * k), 30, 1.5) for k in range(4))
+    assert not one_peak(a, b)
+    assert not one_peak(b, np.vstack([a, c]))
+    assert not one_peak(a, np.vstack([b, c]))
+    assert not one_peak(np.vstack([a, b]), c)
+    assert not one_peak(np.vstack([a, b]), np.vstack([c, d]))
+    assert sorted(map(len, lumps(np.vstack([a, b, c, d])))) == [30] * 4
+    # one state, however wide or cut, is one lump and one peak
+    for n, sd in ((30, 5.0), (100, 10.0), (300, 15.0), (300, 20.0)):
+        state = _disc(B_DIR, n, sd)
+        assert len(lumps(state)) == 1
+        side = (state - B_DIR) @ np.cross(B_DIR, [0, 0, 1.0]) > 0
+        assert one_peak(state[side], state[~side])
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2, 3])
+def test_three_states_of_a_hydrogen_are_not_one_fcw(seed):
+    # the second hydrogen in three states 41.3 deg of azimuth (40 deg) apart,
+    # 30 molecules each scattered 5 deg: three waters, not one FCW at their mean
+    states = [_along(41.3 * k) for k in range(3)]
+    h1 = _disc(A_DIR, 90, 5.0)
+    h2 = np.vstack([_disc(d, 30, 5.0) for d in states])
+    res = ConservedWaterSearch.hydrogen_orientation.hydrogen_orientation_analysis(
+        _molecules_in_order(h1, h2, seed)
+    )
+    assert [r[2] for r in res] == ["HCW"] * 3
+    assert max(min(_angle(r[1], d) for d in states) for r in res) < 1
