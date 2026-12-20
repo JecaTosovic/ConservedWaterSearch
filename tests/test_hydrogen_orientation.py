@@ -894,12 +894,15 @@ def test_directions_less_than_5_degrees_apart_are_one_water():
     # two states of 30 scattered 0.5 deg, 4 deg apart: two peaks, but closer than
     # any two hydrogen directions a site can tell apart
     assert len(_waters_of([_disc(B_DIR, 30, 0.5), _disc(_along(4), 30, 0.5)])) == 1
-    # two sets of identical orientations 10 deg apart are two
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        assert (
-            len(_waters_of([np.tile(B_DIR, (5, 1)), np.tile(_along(10), (5, 1))])) == 2
-        )
+    # two sets of identical orientations 10 deg apart are two, also when
+    # rounding moves them apart by up to 1e-10
+    rounding = np.random.default_rng(0).normal(0, 1e-10, (2, 5, 3))
+    for noise in (0.0, 1.0):
+        x = np.tile(B_DIR, (5, 1)) + noise * rounding[0]
+        y = np.tile(_along(10), (5, 1)) + noise * rounding[1]
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            assert len(_waters_of([x, y])) == 2
 
 
 def test_water_more_molecules_have_comes_first():

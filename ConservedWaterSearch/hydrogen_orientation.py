@@ -1457,8 +1457,8 @@ def __no_dip(x: np.ndarray, y: np.ndarray) -> bool:
     t = (np.vstack([x, y]) - mx) @ axis / (axis @ axis)
     # x is at 0 along the line, y at 1
     spread = np.sqrt(np.mean((t - np.repeat([0.0, 1.0], [len(x), len(y)])) ** 2))
-    # x and y each all one direction: the counts alone decide
-    h = 1.06 * spread * len(t) ** -0.2 or 1e-9
+    # x and y each all one direction, up to rounding: the counts alone decide
+    h = max(1.06 * spread * len(t) ** -0.2, 1e-9)
     mid, *ends = (np.sum(np.exp(-0.5 * ((t - c) / h) ** 2)) for c in (0.5, 0, 1))
     return min(ends) - mid <= 2 * np.sqrt(min(ends) + mid)
 
