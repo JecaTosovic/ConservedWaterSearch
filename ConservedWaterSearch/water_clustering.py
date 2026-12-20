@@ -1008,6 +1008,9 @@ class WaterClustering:
     ) -> None:
         """Visualise results using `pymol <https://pymol.org/>`__.
 
+        An HCW whose second hydrogen moves freely around the first (H2 equal
+        to H1) is drawn with one hydrogen.
+
         Args:
             aligned_protein (str, optional): file name containing protein
                 configuration trajectory was aligned to. If ``None``
@@ -1067,7 +1070,8 @@ class WaterClustering:
         `nglview <https://github.com/nglviewer/nglview>`__ can be used to
         visualise the results of the clustering procedure. We recommend using
         pymol visualisation as it is more informative and provides more
-        options.
+        options. An HCW whose second hydrogen moves freely around the first
+        (H2 equal to H1) is drawn with one hydrogen.
 
         Args:
             aligned_protein (str, optional): File containing protein

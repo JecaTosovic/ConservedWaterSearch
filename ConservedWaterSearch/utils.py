@@ -407,7 +407,9 @@ def visualise_pymol(
     Visualises results using pymol in a pymol session or saves to a file.
     On mac OS the interactive pymol session will fail to lunch. If `output_file`
     is `None`, a visualisation state will be saved to
-    `pymol_water_visualization.pse` in this case on mac OS.
+    `pymol_water_visualization.pse` in this case on mac OS. An HCW whose
+    second hydrogen moves freely around the first (H2 equal to H1) is drawn
+    with one hydrogen.
 
     Args:
         water_type (list): List containing water type results from
@@ -662,7 +664,8 @@ def visualise_nglview(
     """Creates a nglview visualisation widget for results.
 
     Starts a `nglview <https://github.com/nglviewer/nglview>`__ visualisation
-    instance from clustering results.
+    instance from clustering results. An HCW whose second hydrogen moves
+    freely around the first (H2 equal to H1) is drawn with one hydrogen.
 
     Args:
         water_type (list): List containing water type results from

@@ -448,25 +448,39 @@ def find_half_conserved_orientations(
     and if spread of orientations is sufficiently low. A cluster OPTICS
     labels only in part, the rest as noise or as further clusters, is taken
     whole, as long as its orientations stay within angstd_cutoff (rms angle)
-    of their mean direction and form one peak. Waters whose other hydrogen's
-    orientations form one peak are one state, reported once at the mean of
-    all of them; two peaks with a dip between them are two waters (for waters
-    up to angstd_cutoff apart, see
-    :py:func:`find_weakly_conserved_orientations`). The main hydrogen is the
-    biggest cluster that is one direction, its orientations within half the
-    water angle (rms) of their mean direction. Only the waters whose other
-    hydrogen is one direction and a peak on the cone are reported: around the
-    main direction, more of the other orientations lie within angstd_cutoff
-    (of azimuth; the water's own spread when wider) of it than in the next
-    twice that on either side, by more than 2.5 standard errors of a count
-    (7 orientations for a tight peak with nothing beside it); another water
-    that is one state (its second hydrogen spreads no more than angstd_cutoff)
-    with a dip between it and this one is a peak of its own and does not count
-    as lying beside it. With no such peak the other hydrogen moves freely
-    around the first: an HCW whose second hydrogen moves freely around the
-    first is reported as one water with the second hydrogen equal to the
-    first, which means it has no preferred direction; it is not a water
-    geometry.
+    of their mean direction and no cluster in it is a peak apart from the
+    others; a cluster with a dip inside is cut into its lumps, as the FCW
+    check sees them. Waters whose other hydrogen's orientations form one peak
+    are one state, reported once at the mean of all of them; two peaks with a
+    dip between them are two waters (for waters up to angstd_cutoff apart and
+    the limits of the dip, see :py:func:`find_weakly_conserved_orientations`).
+    The main hydrogen is the biggest cluster that is one direction, its
+    orientations within half the water angle (rms) of their mean direction.
+
+    When the other hydrogen is in tight states only, each state is a water:
+    the states are the waters whose other hydrogen is one direction, of 5 or
+    more orientations (more than two standard errors of their count; the
+    orientations OPTICS left out of every cluster only within angstd_cutoff,
+    rms, of their mean), their windows of azimuth on the cone (angstd_cutoff
+    either side, or the state's own spread when wider) do not overlap, and
+    fewer than 15% of the other orientations lie outside the windows.
+    Otherwise only the waters whose other hydrogen is one direction and a peak
+    on the cone are reported: around the main direction, more of the other
+    orientations lie within angstd_cutoff (of azimuth; the water's own spread
+    when wider) of it than in the next twice that on either side, by more than
+    2.5 standard errors of a count (7 orientations for a tight peak with
+    nothing beside it); another water that is one state (its second hydrogen
+    spreads no more than angstd_cutoff) with a dip between it and this one is
+    a peak of its own and does not count as lying beside it. With no such peak
+    the other hydrogen moves freely around the first: an HCW whose second
+    hydrogen moves freely around the first is reported as one water with the
+    second hydrogen equal to the first, which means it has no preferred
+    direction; it is not a water geometry. Half the water angle is a limit on
+    the spread of a cluster, not a sharp limit on a single lump of the second
+    hydrogen on the cone, which ends as such a water the more often the wider
+    it is (with FCW not searched: 28% of sites with all second hydrogens under
+    35 degrees rms from their mean, 68% at 44 to 48, 86% at 50 to 54, 95% from
+    56).
 
     Args:
         orientations (np.ndarray): array of hydrogen
@@ -725,13 +739,17 @@ def find_weakly_conserved_orientations(
     not lower than at either mean by more than the noise of the counts (mean
     directions less than 5 degrees apart are always one), and are together
     one direction (within half the water angle, rms, of their mean
-    direction). One state is
-    reported once, at the mean of all its orientations; the closest two
-    waters are merged first, then again, until no two are one state. Two
-    equal gaussian peaks (a dip from 2 standard deviations apart) are told
-    apart from 4.5 standard deviations with 30 orientations each, 3.9 with
-    50, 3.5 with 100 and 3.1 with 300. Nothing is found when fewer than two
-    waters can be reported: a WCW has several sets of preferred orientations.
+    direction); orientations with a dip inside are never one peak.
+    One state is reported once, at the mean of all its orientations; the
+    closest two waters are merged first, then again, until no two are one
+    state. Two equal gaussian peaks (a dip from 2 standard deviations apart)
+    are told apart in random samples of 30 orientations each in 69% at 4.5
+    standard deviations apart (94% at 5), of 50 in 69% at 4 (93% at 4.5), of
+    100 in 57% at 3.5 (97% at 4) and of 300 in 45% at 3 (all at 3.5). A peak
+    of fewer than about 10 orientations shows no dip at any distance: under 2%
+    of samples with 5 or 7 each up to 6 standard deviations apart, 39% at 6
+    with 10. Nothing is found when fewer than two waters can be reported: a
+    WCW has several sets of preferred orientations.
 
     Args:
         orientations (np.ndarray): array of hydrogen
