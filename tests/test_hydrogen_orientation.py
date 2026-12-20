@@ -1221,19 +1221,15 @@ def test_umbrella_through_water_clustering(tmp_path):
     assert np.array_equal(hydrogens1[0], hydrogens2[0])
 
 
-def _half_conserved_with_labels(monkeypatch, orientations, labels, hierarchy=()):
-    """HCW analysis of orientations clustered as labels, in their order.
-
-    hierarchy: the (first, last) rows of the enclosing xi clusters; none by
-    default, so nothing is grown.
-    """
+def _half_conserved_with_labels(monkeypatch, orientations, labels):
+    """HCW analysis of orientations clustered as labels, nothing grown."""
     ho = ConservedWaterSearch.hydrogen_orientation
 
     class Given(ho.OPTICS):
         def fit(self, X, y=None):
             self.labels_ = labels
             self.ordering_ = np.arange(len(X))
-            self.cluster_hierarchy_ = np.array(hierarchy, dtype=int).reshape(-1, 2)
+            self.cluster_hierarchy_ = np.empty((0, 2), dtype=int)
             return self
 
     monkeypatch.setattr(ho, "OPTICS", Given)
