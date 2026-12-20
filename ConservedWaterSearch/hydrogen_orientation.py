@@ -458,12 +458,11 @@ def find_half_conserved_orientations(
     orientations within half the water angle (rms) of their mean direction.
 
     When the other hydrogen is in tight states only, each state is a water:
-    the states are the waters whose other hydrogen is one direction, of 5 or
-    more orientations (more than two standard errors of their count; the
-    orientations OPTICS left out of every cluster only within angstd_cutoff,
-    rms, of their mean), their windows of azimuth on the cone (angstd_cutoff
-    either side, or the state's own spread when wider) do not overlap, and
-    fewer than 15% of the other orientations lie outside the windows.
+    the states are the waters whose other hydrogen is within angstd_cutoff
+    (rms) of its mean and holds 5 or more orientations (more than two standard
+    errors of their count), their windows of azimuth on the cone
+    (angstd_cutoff either side) do not overlap, and fewer than 15% of the
+    other orientations lie outside the windows.
     Otherwise only the waters whose other hydrogen is one direction and a peak
     on the cone are reported: around the main direction, more of the other
     orientations lie within angstd_cutoff (of azimuth; the water's own spread
@@ -605,30 +604,27 @@ def find_half_conserved_orientations(
                     angstd_cutoff,
                 )
                 main = __unit(np.mean(orientations[labels == bestcand], axis=0))
-                # states: waters whose other hydrogen is one direction (as the
-                # main one) of 5 or more orientations (more than two standard
-                # errors of their count), within angstd_cutoff (rms) of their
-                # mean if OPTICS left them out, each with a window of azimuth
-                # on the cone; when the windows do not overlap and fewer than
-                # 15% of the other orientations lie outside them, none are
-                # diffuse and each state is a water
+                # states: waters whose other hydrogen is tight (within
+                # angstd_cutoff, rms, of its mean) and holds 5 or more
+                # orientations (more than two standard errors of their count),
+                # each with a window of angstd_cutoff of azimuth either side on
+                # the cone; when the windows do not overlap and fewer than 15%
+                # of the other orientations lie outside them, none are diffuse
+                # and each state is a water
                 others = orientations[labels != bestcand]
-                states, centres, widths = [], [], []
+                states, centres = [], []
                 inside = np.zeros(len(others), dtype=bool)
                 for w in waters:
                     second = orientations[np.isin(labels, w[1])]
-                    spread = __spread(second)
-                    tight = -1 not in w[1] or spread <= angstd_cutoff
-                    if spread < 104.5 / 2 and len(second) > 4 and tight:
+                    if __spread(second) <= angstd_cutoff and len(second) > 4:
                         states.append(w)
                         centres.append(second.mean(0))
-                        widths.append(max(angstd_cutoff, spread))
                         inside |= (
-                            np.abs(__azimuths(others, centres[-1], main)) < widths[-1]
+                            np.abs(__azimuths(others, centres[-1], main))
+                            < angstd_cutoff
                         )
                 separate = all(
-                    abs(__azimuths(centres[j], centres[i], main))
-                    >= widths[i] + widths[j]
+                    abs(__azimuths(centres[j], centres[i], main)) >= 2 * angstd_cutoff
                     for i in range(len(states))
                     for j in range(i + 1, len(states))
                 )

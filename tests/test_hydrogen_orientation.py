@@ -1639,3 +1639,54 @@ def test_a_wide_cluster_of_tight_states_is_cut(monkeypatch):
     res = _half_conserved_with_labels(monkeypatch, np.vstack([h1, h2]), labels)
     assert len(res) == 2
     assert max(min(_angle(r[1], _along(a)) for a in azimuths) for r in res) < 1
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2, 3])
+def test_no_water_between_two_small_states(seed):
+    # 45 molecules, the second hydrogen in tight states of 5, 9, 13 and 18
+    # molecules (0, 60, 160 and 260 deg of azimuth): OPTICS takes the two small
+    # ones as one cluster, which is no tight state and no water between them
+    sizes, azimuths = (5, 9, 13, 18), (0, 60, 160, 260)
+    h1, h2 = _states_on_the_cone(sizes, azimuths, 3.0)
+    res = ConservedWaterSearch.hydrogen_orientation.hydrogen_orientation_analysis(
+        _molecules_in_order(h1, h2, seed)
+    )
+    assert len(res) >= 2
+    assert max(min(_angle(r[1], _along(a)) for a in azimuths) for r in res) < 5
+
+
+def test_15_percent_outside_is_diffuse(monkeypatch):
+    # second hydrogen: tight states of 30, 32 and 6 identical orientations 120
+    # deg of azimuth apart and 12 diffuse ones in the gaps: exactly 15% of the
+    # 80 lie outside the states' windows, which counts as diffuse, and the state
+    # of 6 is no peak (6 - 0 < 2.5 * sqrt(6))
+    sizes, azimuths = (30, 32, 6), (0, 120, 240)
+    rest = [_along(60 + 120 * (i % 3) + 25 * (i // 3 % 3 - 1)) for i in range(12)]
+    h2 = np.vstack(
+        [np.tile(_along(a), (m, 1)) for a, m in zip(azimuths, sizes, strict=True)]
+        + [rest]
+    )
+    h1 = _disc(A_DIR, len(h2), 1.0)
+    labels = np.r_[np.zeros(len(h1)), np.repeat([1, 2, 3], sizes), -np.ones(12)]
+    res = _half_conserved_with_labels(
+        monkeypatch, np.vstack([h1, h2]), labels.astype(int)
+    )
+    assert len(res) == 2
+
+
+def test_a_state_window_is_angstd_cutoff_either_side(monkeypatch):
+    # tight states of 30 and 30 scattered 8 deg and 6 identical orientations 120
+    # deg of azimuth apart, nothing else: the scattered states lie within their
+    # windows (17 deg of azimuth either side), so nothing is diffuse and the
+    # state of 6 is a water too
+    h2 = np.vstack(
+        [
+            _disc(_along(0), 30, 8.0),
+            _disc(_along(120), 30, 8.0),
+            np.tile(_along(240), (6, 1)),
+        ]
+    )
+    h1 = _disc(A_DIR, len(h2), 1.0)
+    labels = np.r_[np.zeros(len(h1)), np.repeat([1, 2, 3], (30, 30, 6))].astype(int)
+    res = _half_conserved_with_labels(monkeypatch, np.vstack([h1, h2]), labels)
+    assert len(res) == 3
