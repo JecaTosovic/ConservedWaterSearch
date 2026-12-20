@@ -355,43 +355,12 @@ class WaterClustering:
                 restart does not read it (unless from a data file of an
                 earlier version), and rewrites it. Defaults to None.
         """
-        if isinstance(xiFCW, float):
-            xiFCW = (xiFCW,)
-        if isinstance(xiHCW, float):
-            xiHCW = (xiHCW,)
-        if isinstance(xiWCW, float):
-            xiWCW = (xiWCW,)
-        if not _is_int(nsnaps):
-            msg = f"nsnaps must be an integer, but its {type(nsnaps)}"
-            raise TypeError(msg)
-        if nsnaps <= 0:
-            msg = f"nsnaps must be positive, got {nsnaps}"
-            raise ValueError(msg)
-        single = clustering_procedure == "SC"
-        self.nsnaps: int = int(nsnaps)
+        self.nsnaps = nsnaps
         self.clustering_algorithm = clustering_algorithm
         self.clustering_procedure = clustering_procedure
         self.water_types_to_find = water_types_to_find
-        if min_samples is not None:
-            self.min_samples = min_samples
-        elif self.nsnaps < 2:
-            # none of 2 or more, which OPTICS needs; nsnaps=1 is also the
-            # placeholder create_from_file and restart read options into
-            self.min_samples = []
-        elif single:
-            # kept in range, so a large numbpct_oxygen does not reject a value
-            # nobody gave
-            self.min_samples = [
-                min(max(int(numbpct_oxygen * self.nsnaps), 2), self.nsnaps)
-            ]
-        else:
-            # 30 values evenly spread over the range; while it holds 30 or fewer
-            # integers the spacing is at most 1, so rounding keeps every one
-            lowest = max(int(self.nsnaps * 0.25), 2)
-            spread = np.linspace(self.nsnaps, lowest, 30).round()
-            self.min_samples = sorted({int(i) for i in spread}, reverse=True)
-        self.xis = ((0.05,) if single else _DEFAULT_XIS) if xis is None else xis
-        self._check_settings()
+        self.min_samples = min_samples
+        self.xis = xis
         self.normalize_orientations: bool = normalize_orientations
         self.numbpct_oxygen = numbpct_oxygen
         self.numbpct_hyd_orient_analysis = numbpct_hyd_orient_analysis
@@ -404,9 +373,9 @@ class WaterClustering:
         self.halfcon_angstd_cutoff = HCW_angstd_cutoff
         self.weakly_angstd_cutoff = WCW_angstd_cutoff
         self.weakly_explained = weakly_explained
-        self.xiFCW = tuple(xiFCW)
-        self.xiHCW = tuple(xiHCW)
-        self.xiWCW = tuple(xiWCW)
+        self.xiFCW = xiFCW
+        self.xiHCW = xiHCW
+        self.xiWCW = xiWCW
         self.njobs = njobs
         self.verbose = verbose
         self.debugO = debugO
@@ -415,16 +384,7 @@ class WaterClustering:
         self.plotend = plotend
         self.restart_data_file = restart_data_file
         self.output_file: str | None = output_file
-        if self.plotend:
-            if not (self.debugH < 2 or self.debugO < 2):
-                self.plotend = False
-                warnings.warn(
-                    (
-                        "plotend set to True while debugH or debugO are >1;"
-                        " setting back to False"
-                    ),
-                    stacklevel=2,
-                )
+        vars(self).update(self._check_settings())
         self._waterO: list[np.ndarray] = []
         self._waterH1: list[np.ndarray] = []
         self._waterH2: list[np.ndarray] = []
@@ -439,9 +399,10 @@ class WaterClustering:
         """Find conserved waters with the options of the instance.
 
         The results of an earlier run are discarded; those of this one are
-        in :py:attr:`water_clusters`. The options on the instance (as
-        :py:meth:`__init__` checks them), the data, the file names and the GPU
-        options are checked first, so a run rejected for them changes nothing.
+        in :py:attr:`water_clusters`. The file names, the options on the
+        instance (as :py:meth:`__init__` checks them), the data and the GPU
+        options are checked first, and the options kept in the constructor's
+        form only once all pass, so a run rejected for them changes nothing.
 
         Args:
             oxygen_positions (np.ndarray): Oxygen coordinates, shape (N, 3),
@@ -456,11 +417,14 @@ class WaterClustering:
                 of each molecule's second hydrogen, as
                 ``hydrogen1_orientations``. Defaults to None.
         """
-        self._check_settings()
+        # nothing is kept or saved unless every check passes; the file names
+        # first, and min_samples last, so a generator is not used up for nothing
         self._check_file_names()
+        settings = self._check_settings()
         data = self._check_data(
-            oxygen_positions, hydrogen1_orientations, hydrogen2_orientations
+            oxygen_positions, hydrogen1_orientations, hydrogen2_orientations, settings
         )
+        vars(self).update(settings)
         # a fresh run starts without results; restart bypasses this
         self._waterO, self._waterH1, self._waterH2, self._water_type = [], [], [], []
         self._scan_clustering_params(*data)
@@ -766,7 +730,12 @@ class WaterClustering:
         ``clustering_procedure`` derived from them (see :py:meth:`__init__`),
         checked as the constructor checks them, and :py:meth:`run` starts a
         run with them. No ``output_file`` or ``restart_data_file`` is set. A
-        checkpoint is no results file, and raises ``ValueError``.
+        checkpoint is no results file, and raises ``ValueError``. So does a
+        results file whose options the constructor refuses, as version 0.5.1
+        could write them (``min_samples`` above ``nsnaps``, or none of 2 or
+        more), with the constructor's message; :py:meth:`restart` reads such a
+        file with its data file as before. The single xi 0.0 that 0.5.1 saved
+        for HDBSCAN runs is read as no xis given: the procedure's default.
 
         It is a classmethod that returns a new instance, so use what it
         returns, ``wc = WaterClustering.create_from_file(file_name)``;
@@ -792,7 +761,11 @@ class WaterClustering:
             raise ValueError(msg)
         instance = cls(1)
         instance._set_options(lines)
-        instance._check_settings()
+        # 0.5.1 saved the xi 0.0 for HDBSCAN runs, which use none: as no xis
+        # given, the procedure's default
+        if instance.clustering_algorithm != "OPTICS" and instance.xis == (0.0,):
+            instance.xis = None
+        vars(instance).update(instance._check_settings())
         return instance
 
     def visualise_pymol(
@@ -1413,11 +1386,21 @@ class WaterClustering:
         return Odata, H1, H2
 
     def _check_settings(self):
-        """Check the clustering options on the instance, given or set on it.
+        """Check the options on the instance, given or set on it, as given.
 
-        They are then kept as the constructor keeps them: water types and xis
-        as tuples, ``min_samples`` as a list from the largest.
+        Returns those the constructor converts, in the form it keeps them:
+        ``nsnaps`` an int, water types and xis (also of hydrogens) tuples,
+        ``min_samples`` a list from the largest, ``None`` for it or ``xis``
+        the procedure's default. Nothing is stored.
         """
+        nsnaps = self.nsnaps
+        if not _is_int(nsnaps):
+            msg = f"nsnaps must be an integer, but its {type(nsnaps)}"
+            raise TypeError(msg)
+        if nsnaps <= 0:
+            msg = f"nsnaps must be positive, got {nsnaps}"
+            raise ValueError(msg)
+        nsnaps = int(nsnaps)
         procedure = self.clustering_procedure
         if procedure not in ("MSRC", "QMSRC", "SC"):
             msg = (
@@ -1425,24 +1408,54 @@ class WaterClustering:
                 f" got {procedure!r}"
             )
             raise ValueError(msg)
-        min_samples = self.min_samples
-        # the placeholder nsnaps=1 has none
-        if not (self.nsnaps < 2 and isinstance(min_samples, list) and not min_samples):
-            min_samples = self._check_min_samples(min_samples)
+        single = procedure == "SC"
+        xis = self.xis
+        if xis is None:
+            xis = (0.05,) if single else _DEFAULT_XIS
         water_types, xis = self._check_options(
-            self.clustering_algorithm, self.water_types_to_find, self.xis
+            self.clustering_algorithm, self.water_types_to_find, xis
         )
-        if procedure == "SC" and max(len(min_samples), len(xis)) > 1:
+        min_samples = self.min_samples
+        if min_samples is None and nsnaps < 2:
+            # none of 2 or more, which OPTICS needs; nsnaps=1 is also the
+            # placeholder create_from_file and restart read options into
+            min_samples = []
+        elif min_samples is None and single:
+            # kept in range, so a large numbpct_oxygen does not reject a value
+            # nobody gave
+            min_samples = [min(max(int(self.numbpct_oxygen * nsnaps), 2), nsnaps)]
+        elif min_samples is None:
+            # 30 values evenly spread over the range; while it holds 30 or fewer
+            # integers the spacing is at most 1, so rounding keeps every one
+            lowest = max(int(nsnaps * 0.25), 2)
+            spread = np.linspace(nsnaps, lowest, 30).round()
+            min_samples = sorted({int(i) for i in spread}, reverse=True)
+        # the placeholder nsnaps=1 has none
+        elif not (nsnaps < 2 and isinstance(min_samples, list) and not min_samples):
+            min_samples = self._check_min_samples(min_samples)
+        if single and max(len(min_samples), len(xis)) > 1:
             msg = (
                 "SC takes one min_samples and one xi, got"
                 f" min_samples={min_samples} and xis={xis}"
             )
             raise ValueError(msg)
-        self.min_samples, self.water_types_to_find, self.xis = (
-            min_samples,
-            water_types,
-            xis,
-        )
+        settings = {
+            "nsnaps": nsnaps,
+            "water_types_to_find": water_types,
+            "min_samples": min_samples,
+            "xis": xis,
+        }
+        for name in ("xiFCW", "xiHCW", "xiWCW"):
+            value = getattr(self, name)
+            settings[name] = (value,) if isinstance(value, float) else tuple(value)
+        if self.plotend and not (self.debugH < 2 or self.debugO < 2):
+            settings["plotend"] = False
+            warnings.warn(
+                "plotend set to True while debugH or debugO are >1; setting back to"
+                " False",
+                stacklevel=3,
+            )
+        return settings
 
     def _check_options(self, clustering_algorithm, water_types, xis):
         """Return ``water_types`` and ``xis`` checked, as tuples."""
@@ -1505,11 +1518,13 @@ class WaterClustering:
                 raise ValueError(msg)
         return sorted(min_samples, reverse=True)
 
-    def _check_data(self, Odata, H1, H2):
-        # restarts from saved options skip the constructor checks, so the GPU is
-        # checked here, for runs too
-        water_types_to_find = self.water_types_to_find
-        min_samples = self.min_samples
+    def _check_data(self, Odata, H1, H2, settings=None):
+        # checked with the settings a run is about to keep; restarts from saved
+        # options skip the constructor checks, so the GPU is checked here, for runs
+        # too
+        settings = {**vars(self), **(settings or {})}
+        water_types_to_find = settings["water_types_to_find"]
+        min_samples = settings["min_samples"]
         if self.clustering_algorithm == "HDBSCAN_GPU":
             if CUML_HDBSCAN is None:
                 msg = "HDBSCAN_GPU requires cuML (RAPIDS), see installation docs"

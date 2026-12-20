@@ -1360,6 +1360,20 @@ _SET_REFUSED = {
         ValueError,
         "onlyO cannot be used with other water types",
     ),
+    "nsnaps 30.0": ({"nsnaps": 30.0}, TypeError, "nsnaps must be an integer"),
+    "nsnaps float64": (
+        {"nsnaps": np.float64(30.0)},
+        TypeError,
+        "nsnaps must be an integer",
+    ),
+    "nsnaps 30.5": ({"nsnaps": 30.5}, TypeError, "nsnaps must be an integer"),
+    "nsnaps True": ({"nsnaps": True}, TypeError, "nsnaps must be an integer"),
+    "nsnaps text": ({"nsnaps": "30"}, TypeError, "nsnaps must be an integer"),
+    "nsnaps None": ({"nsnaps": None}, TypeError, "nsnaps must be an integer"),
+    "nsnaps 0": ({"nsnaps": 0}, ValueError, "nsnaps must be positive, got 0"),
+    "nsnaps -1": ({"nsnaps": -1}, ValueError, "nsnaps must be positive, got -1"),
+    "xiFCW an int": ({"xiFCW": 5}, TypeError, "not iterable"),
+    "xiWCW None": ({"xiWCW": None}, TypeError, "not iterable"),
 }
 
 
@@ -1413,6 +1427,168 @@ def test_options_set_on_the_instance_run_as_given_to_the_constructor(
     assert Path(out).read_bytes() == Path(reference_out).read_bytes()
     # its checkpoint restarts, to the same results
     _assert_same_results(WaterClustering.restart(dat), wc)
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "kept"),
+    [
+        ("nsnaps", np.int64(30), 30),
+        ("xiFCW", 0.03, (0.03,)),
+        ("xiHCW", [0.05, 0.01], (0.05, 0.01)),
+        ("xiWCW", 0.05, (0.05,)),
+        ("min_samples", None, list(range(30, 6, -1))),
+        ("xis", None, (0.1, 0.05, 0.01, 0.005, 0.001, 0.0005, 0.0001, 1e-05)),
+    ],
+)
+def test_more_options_set_on_the_instance_run_as_given_to_the_constructor(
+    tmp_path, name, value, kept
+):
+    # the hydrogen xis and nsnaps too, converted as the constructor converts them
+    out, reference_out = str(tmp_path / "results.dat"), str(tmp_path / "ref.dat")
+    data = _fcw_sites(2)[:3]
+    reference = WaterClustering(
+        **{"nsnaps": 30, name: value}, output_file=reference_out
+    )
+    reference.run(*data)
+    wc = WaterClustering(30, output_file=out, clustering_procedure="QMSRC")
+    wc.clustering_procedure = "MSRC"
+    setattr(wc, name, value)
+    wc.run(*data)
+    assert getattr(wc, name) == kept
+    assert type(getattr(wc, name)) is type(kept)
+    assert wc.water_type == ["FCW", "FCW"]
+    assert Path(out).read_bytes() == Path(reference_out).read_bytes()
+
+
+def test_plotend_set_on_the_instance_is_set_back_as_the_constructor_does(
+    agg_pyplot, recwarn
+):
+    site = _fcw_sites(1)[0]
+    wc = WaterClustering(
+        30, water_types_to_find="onlyO", clustering_procedure="SC", min_samples=30
+    )
+    wc.debugO = wc.debugH = 2
+    wc.plotend = True
+    with pytest.warns(UserWarning, match="plotend set to True while debugH or"):
+        wc.run(site)
+    assert wc.plotend is False
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("min_samples", 20),
+        ("min_samples", (25, 20)),
+        ("xis", 0.05),
+        ("water_types_to_find", "FCW"),
+        ("water_types_to_find", ["FCW"]),
+        ("nsnaps", np.int64(30)),
+        ("xiFCW", 0.03),
+    ],
+)
+@pytest.mark.parametrize("rejected", ["data", "file names"])
+def test_run_rejected_keeps_options_as_set(tmp_path, name, value, rejected):
+    # nothing is kept in the constructor's form unless every check passes
+    out, dat = _checkpointed_files(tmp_path)
+    wc = WaterClustering(30, output_file=out, restart_data_file=dat)
+    data = _fcw_sites(1)[:3]
+    wc.run(*data)
+    files = {path_name: path.read_bytes() for path_name, path in _files(tmp_path)}
+    setattr(wc, name, value)
+    if rejected == "file names":
+        wc.output_file = dat
+        match = "must be two files"
+    else:
+        data = (data[0], data[1][:5], data[2])
+        match = "same length"
+    with pytest.raises(ValueError, match=match):
+        wc.run(*data)
+    assert getattr(wc, name) is value
+    assert {
+        path_name: path.read_bytes() for path_name, path in _files(tmp_path)
+    } == files
+
+
+@pytest.mark.parametrize("rejected", ["xis", "water types", "file names"])
+def test_rejected_run_leaves_a_generator_of_min_samples_unused(tmp_path, rejected):
+    out, dat = _checkpointed_files(tmp_path)
+    wc = WaterClustering(30, output_file=out, restart_data_file=dat)
+    wc.min_samples = (m for m in (20, 25))
+    if rejected == "xis":
+        wc.xis, match = [2.0], "xis should be between"
+    elif rejected == "water types":
+        wc.water_types_to_find, match = "XYZ", "water_types_to_find supports"
+    else:
+        wc.output_file, match = dat, "must be two files"
+    with pytest.raises(ValueError, match=match):
+        wc.run(*_fcw_sites(1)[:3])
+    assert list(wc.min_samples) == [20, 25]
+
+
+@pytest.mark.parametrize(
+    ("nsnaps", "min_samples", "accepted"),
+    [
+        (1, None, True),
+        (1, [], True),
+        (1, (), False),
+        (1, range(0), False),
+        (1, np.array([], dtype=int), False),
+        (2, [], False),
+        (30, [], False),
+    ],
+)
+def test_only_the_placeholder_nsnaps_has_no_min_samples(nsnaps, min_samples, accepted):
+    # the instance nsnaps=1 that create_from_file and restart read options into
+    if accepted:
+        assert WaterClustering(nsnaps, min_samples=min_samples).min_samples == []
+    else:
+        with pytest.raises(ValueError, match="min_samples must not be empty"):
+            WaterClustering(nsnaps, min_samples=min_samples)
+
+
+@pytest.mark.parametrize(
+    ("restart", "grid", "procedure", "xis"),
+    [
+        (
+            "True",
+            "30 20",
+            "MSRC",
+            (0.1, 0.05, 0.01, 0.005, 0.001, 0.0005, 0.0001, 1e-05),
+        ),
+        (
+            "False",
+            "30 20",
+            "QMSRC",
+            (0.1, 0.05, 0.01, 0.005, 0.001, 0.0005, 0.0001, 1e-05),
+        ),
+        ("False", "30", "SC", (0.05,)),
+    ],
+)
+def test_placeholder_xi_of_old_hdbscan_file_is_not_used(
+    tmp_path, monkeypatch, restart, grid, procedure, xis
+):
+    seen = []
+
+    def spy(**kwargs):
+        seen.append(kwargs["xi"])
+        return cluster_optics_xi(**kwargs)
+
+    monkeypatch.setattr("ConservedWaterSearch.water_clustering.cluster_optics_xi", spy)
+    path = tmp_path / "results.dat"
+    # 0.5.1 saved the single xi 0.0 for HDBSCAN runs, which use none
+    _write_options(str(path), 30, "HDBSCAN", grid, restart=restart == "True")
+    lines = path.read_text().split("\n")
+    lines[5] = "0.0"
+    path.write_text("\n".join(lines))
+    wc = WaterClustering.create_from_file(str(path))
+    assert wc.clustering_procedure == procedure
+    assert wc.xis == xis
+    assert wc.min_samples == [int(m) for m in grid.split()]
+    # an OPTICS run of these options scans the default xis, not 0.0
+    wc.clustering_algorithm = "OPTICS"
+    wc.run(*_fcw_sites(1)[:3])
+    assert seen[0] == xis[0]
+    assert set(seen) <= set(xis)
 
 
 @pytest.mark.parametrize("procedure", ["QMSRC", "SC", "msrc", "foo", None])
