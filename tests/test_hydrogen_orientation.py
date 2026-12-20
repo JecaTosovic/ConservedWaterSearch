@@ -1221,15 +1221,19 @@ def test_umbrella_through_water_clustering(tmp_path):
     assert np.array_equal(hydrogens1[0], hydrogens2[0])
 
 
-def _half_conserved_with_labels(monkeypatch, orientations, labels):
-    """HCW analysis of orientations clustered as labels, nothing grown."""
+def _half_conserved_with_labels(monkeypatch, orientations, labels, hierarchy=()):
+    """HCW analysis of orientations clustered as labels, in their order.
+
+    hierarchy: the (first, last) rows of the enclosing xi clusters; none by
+    default, so nothing is grown.
+    """
     ho = ConservedWaterSearch.hydrogen_orientation
 
     class Given(ho.OPTICS):
         def fit(self, X, y=None):
             self.labels_ = labels
             self.ordering_ = np.arange(len(X))
-            self.cluster_hierarchy_ = np.empty((0, 2), dtype=int)
+            self.cluster_hierarchy_ = np.array(hierarchy, dtype=int).reshape(-1, 2)
             return self
 
     monkeypatch.setattr(ho, "OPTICS", Given)
@@ -1504,3 +1508,51 @@ def test_orientations_left_out_are_a_state_only_when_tight(monkeypatch):
     res = _half_conserved_with_labels(monkeypatch, np.vstack([h1, h2]), labels)
     assert len(res) == 2
     assert max(min(_angle(r[1], _along(a)) for a in (0, 60)) for r in res) < 1
+
+
+@pytest.mark.parametrize(
+    ("sizes", "sds", "apart_sd", "no_dip"),
+    [
+        ((50, 50), (3.0, 3.0), 3.75, True),
+        ((50, 50), (3.0, 3.0), 3.93, False),
+        ((30, 90), (2.0, 4.0), 5.14, False),
+        ((20, 100), (3.0, 3.0), 5.9, False),
+    ],
+)
+def test_where_a_dip_begins(sizes, sds, apart_sd, no_dip):
+    # two states apart_sd times 3 deg apart: the separation where their density
+    # first dips deeper than two standard errors of a count lies just below or
+    # above apart_sd (3.90 for two of 50 at 3 deg, 5.08 for 30 at 2 and 90 at 4,
+    # 5.80 for 20 and 100 at 3); scaling the orientations changes nothing
+    no_dip_of = ConservedWaterSearch.hydrogen_orientation.__dict__["__no_dip"]
+    x = _disc(B_DIR, sizes[0], sds[0])
+    y = _disc(_along(3.0 * apart_sd), sizes[1], sds[1])
+    assert no_dip_of(x, y) == no_dip
+    assert no_dip_of(3 * x, y / 2) == no_dip
+
+
+def test_tight_states_6_5_degrees_apart_are_two_lumps():
+    # 30 orientations each scattered 0.5 deg: 6.5 deg apart they are two peaks
+    # and two lumps, 4 deg apart (scattered 0.3 deg) one lump, closer than any
+    # two hydrogen directions a site can tell apart
+    ho = ConservedWaterSearch.hydrogen_orientation
+    x, y = _disc(B_DIR, 30, 0.5), _disc(_along(6.5), 30, 0.5)
+    assert not ho.__dict__["__no_dip"](x, y)
+    assert len(ho.__dict__["__lumps"](np.vstack([x, y]))) == 2
+    x, y = _disc(B_DIR, 30, 0.3), _disc(_along(4), 30, 0.3)
+    assert len(ho.__dict__["__lumps"](np.vstack([x, y]))) == 1
+
+
+def test_wide_waters_are_one_state_while_one_direction_together():
+    # two waters 10 deg apart, each scattered 30 deg: one peak, together 42 deg
+    # (rms) from their mean, under half the water angle: one water
+    assert len(_waters_of([_disc(B_DIR, 100, 30.0), _disc(_along(10), 100, 30.0)])) == 1
+
+
+def test_a_peak_counts_the_noise_of_what_lies_beside_it():
+    # 12 orientations at the peak and 3 beside it (20 deg of azimuth off): 9 more,
+    # under 2.5 standard errors of the 15 counted (9.7); 14 and 3 stand out
+    is_peak = ConservedWaterSearch.hydrogen_orientation.__dict__["__is_peak"]
+    for near, peak in ((12, False), (14, True)):
+        others = np.vstack([np.tile(B_DIR, (near, 1)), np.tile(_along(20), (3, 1))])
+        assert is_peak(others, B_DIR, A_DIR, 17.0) == peak
