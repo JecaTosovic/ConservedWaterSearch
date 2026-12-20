@@ -1566,3 +1566,17 @@ def test_a_state_is_one_direction(monkeypatch):
     labels = np.r_[np.zeros(len(h1)), np.repeat([1, 2, 3, 3], sizes)].astype(int)
     res = _half_conserved_with_labels(monkeypatch, np.vstack([h1, h2]), labels)
     assert len(res) == 2
+
+
+@pytest.mark.parametrize("seed", [1, 7, 9])
+def test_band_noise_gives_no_hcw(seed):
+    # 1000 independent directions about a great circle (5 deg off it): OPTICS
+    # takes the band as one cluster, no one direction, which is not cut into
+    # half rings; whatever is reported has the water angle
+    rng = np.random.default_rng(seed)
+    phi = rng.uniform(0, 2 * np.pi, 1000)
+    lat = np.deg2rad(rng.normal(0, 5.0, 1000))
+    band = np.c_[np.cos(lat) * np.cos(phi), np.cos(lat) * np.sin(phi), np.sin(lat)]
+    res = ConservedWaterSearch.hydrogen_orientation.hydrogen_orientation_analysis(band)
+    assert "HCW" not in [r[2] for r in res]
+    assert all(80 < _angle(r[0], r[1]) < 130 for r in res)
