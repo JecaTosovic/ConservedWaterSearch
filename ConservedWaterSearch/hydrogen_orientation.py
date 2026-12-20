@@ -539,15 +539,18 @@ def find_half_conserved_orientations(
     whole = __whole_xi_clusters(cc, orientations, angstd_cutoff)
     # a cluster with a dip inside is as many clusters as it has lumps (as for
     # FCW), the biggest keeping its label; a cluster that is no one direction (a
-    # ring or a wide arc) is not cut, its parts would look like directions
+    # ring or a wide arc) only into tight lumps, else its parts would look like
+    # directions
     for k in np.unique(whole[whole != -1]):
         rows = np.flatnonzero(whole == k)
-        if __spread(orientations[rows]) >= 104.5 / 2:
-            continue
         lumps = sorted(
             __lumps(orientations[rows]),
             key=lambda i: (-len(i), tuple(orientations[rows[i]].mean(0))),
         )
+        if __spread(orientations[rows]) >= 104.5 / 2 and any(
+            __spread(orientations[rows[i]]) > angstd_cutoff for i in lumps
+        ):
+            continue
         for i in lumps[1:]:
             whole[rows[i]] = whole.max() + 1
     # lebels without -1

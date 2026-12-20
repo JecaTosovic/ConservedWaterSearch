@@ -1626,3 +1626,16 @@ def test_a_cluster_of_three_states_is_cut_into_three_waters(monkeypatch):
     res = _half_conserved_with_labels(monkeypatch, np.vstack([h1, h2]), labels)
     assert len(res) == 3
     assert max(min(_angle(r[1], _along(a)) for a in azimuths) for r in res) < 1
+
+
+def test_a_wide_cluster_of_tight_states_is_cut(monkeypatch):
+    # second hydrogen in two tight states 150 deg of azimuth apart (30 each)
+    # that OPTICS took as one cluster, no one direction: cut into its two tight
+    # lumps, two waters
+    azimuths = (0, 150)
+    h2 = np.vstack([_disc(_along(a), 30, 2.0) for a in azimuths])
+    h1 = _disc(A_DIR, 60, 1.0)
+    labels = np.r_[np.zeros(60), np.ones(60)].astype(int)
+    res = _half_conserved_with_labels(monkeypatch, np.vstack([h1, h2]), labels)
+    assert len(res) == 2
+    assert max(min(_angle(r[1], _along(a)) for a in azimuths) for r in res) < 1
