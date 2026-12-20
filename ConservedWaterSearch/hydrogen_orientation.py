@@ -646,7 +646,7 @@ def find_half_conserved_orientations(
                             if v is not w
                             and __spread(orientations[np.isin(labels, v[1])])
                             <= angstd_cutoff
-                            and not __one_peak(
+                            and not __no_dip(
                                 second, orientations[np.isin(labels, v[1])]
                             )
                             for k in v[1]

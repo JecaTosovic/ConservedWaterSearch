@@ -1580,3 +1580,18 @@ def test_band_noise_gives_no_hcw(seed):
     res = ConservedWaterSearch.hydrogen_orientation.hydrogen_orientation_analysis(band)
     assert "HCW" not in [r[2] for r in res]
     assert all(80 < _angle(r[0], r[1]) < 130 for r in res)
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2, 3])
+def test_no_water_between_states(seed):
+    # 200 molecules, the second hydrogen in six tight states 60 deg of azimuth
+    # apart holding 9 to 57 molecules: the small ones are left out of every
+    # cluster and are no peak beside the tight states; no water is reported
+    # away from the states
+    sizes, azimuths = (9, 19, 29, 38, 48, 57), (0, 60, 120, 180, 240, 300)
+    h1, h2 = _states_on_the_cone(sizes, azimuths, 5.0)
+    res = ConservedWaterSearch.hydrogen_orientation.hydrogen_orientation_analysis(
+        _molecules_in_order(h1, h2, seed)
+    )
+    assert len(res) >= 3
+    assert max(min(_angle(r[1], _along(a)) for a in azimuths) for r in res) < 5
