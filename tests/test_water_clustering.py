@@ -1591,6 +1591,16 @@ def test_placeholder_xi_of_old_hdbscan_file_is_not_used(
     assert set(seen) <= set(xis)
 
 
+def test_xi_0_of_an_optics_file_is_kept(tmp_path):
+    # given to an OPTICS run, it is no placeholder
+    path = tmp_path / "results.dat"
+    _write_options(str(path), 30, "OPTICS", "30 20")
+    lines = path.read_text().split("\n")
+    lines[5] = "0.0"
+    path.write_text("\n".join(lines))
+    assert WaterClustering.create_from_file(str(path)).xis == (0.0,)
+
+
 @pytest.mark.parametrize("procedure", ["QMSRC", "SC", "msrc", "foo", None])
 def test_only_msrc_starts_the_scan_again(procedure):
     wc = WaterClustering(30)
