@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import contextlib
 import io
+import itertools
 import os
 import platform
+import re
 import warnings
 from typing import Any
 
@@ -63,16 +65,55 @@ def _append_new_result(
             print(water_type, *waterO, file=f)
 
 
+# the first line of a checkpoint (see WaterClustering.restart), and the
+# start of its second, which only a checkpoint has
+_CHECKPOINT = "# ConservedWaterSearch checkpoint"
+_COUNTS = re.compile(r"#\s*waters\s+\d+\s+rows\s+\d+\s+(?:next|finished)")
+# what an editor may put before a line: spaces of any kind, a byte order mark
+_BEFORE = re.compile(r"^[\s\ufeff]+")
+
+
+def _leading_lines(lines):
+    """The blank and comment lines ``lines`` start with, and the line after them."""
+    leading = []
+    for line in lines:
+        text = _BEFORE.sub("", line)
+        if text and not text.startswith("#"):
+            return leading, line
+        leading.append(line)
+    return leading, ""
+
+
+def _checkpoint_start(leading):
+    """Where a checkpoint starts in ``leading``, the lines a file starts with.
+
+    The index of the line "# ConservedWaterSearch checkpoint" among them; or,
+    when that line is missing or changed, the line that shows the file is a
+    checkpoint all the same: one that counts its waters and rows, or the first
+    line cut short where the file ends. None if the file is no checkpoint.
+    """
+    lines = [_BEFORE.sub("", line).rstrip("\n") for line in leading]
+    if _CHECKPOINT in lines:
+        return lines.index(_CHECKPOINT)
+    found = [line for line in lines if _COUNTS.match(line)]
+    cut = [line for line in lines if line.strip()]
+    if not found and cut and cut == lines[-1:] and not leading[-1].endswith("\n"):
+        found = [line for line in cut if _CHECKPOINT.startswith(line)]
+    return found[0] if found else None
+
+
 def read_results(
-    fname: str,
+    fname: str | io.TextIOBase,
 ) -> tuple[list[str], list[np.ndarray], list[np.ndarray], list[np.ndarray]]:
     """Read results from files.
 
     Read results from files and return them in order for further
-    processing.
+    processing. It reads a results file, not a checkpoint, which raises
+    ``ValueError``.
 
     Args:
-        fname (str): Name of the file containing results.
+        fname (str | io.TextIOBase): Name of the file containing results,
+            or a text stream to read them from.
 
     Returns:
         tuple[ list[str], list[np.ndarray], list[np.ndarray], list[np.ndarray] ]:
@@ -91,17 +132,23 @@ def read_results(
             fname = "Clust_res.dat",
         )
     """
-    with open(fname) as f:
+    stream = isinstance(fname, io.TextIOBase)
+    with contextlib.nullcontext(fname) if stream else open(fname) as f:
+        leading, line = _leading_lines(f)
+        if _checkpoint_start(leading) is not None:
+            msg = f"{fname} is a checkpoint, not a results file"
+            raise ValueError(msg)
+        lines = itertools.chain(leading, [line] if line else [], f)
         # skip the 27 lines of clustering options
         for _ in range(27):
-            if next(f, None) is None:
+            if next(lines, None) is None:
                 msg = f"{fname} is not a results file: fewer than 27 option lines"
                 raise ValueError(msg)
         water_type = []
         waterO = []
         waterH1 = []
         waterH2 = []
-        for line_read in f:
+        for line_read in lines:
             line = line_read.split()
             water_type.append(line[0])
             waterO.append(np.asarray([float(line[1]), float(line[2]), float(line[3])]))

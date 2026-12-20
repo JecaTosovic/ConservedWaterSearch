@@ -492,9 +492,10 @@ def test_get_orientations_from_positions_zero_length_bond():
         get_orientations_from_positions(coordsO, coordsH)
 
 
-def test_read_results_short_file(tmp_path):
+@pytest.mark.parametrize("text", ["10\nOPTICS\n", "\n" * 26])
+def test_read_results_short_file(tmp_path, text):
     path = tmp_path / "short.dat"
-    path.write_text("10\nOPTICS\n")
+    path.write_text(text)
     with pytest.raises(ValueError, match=r"short\.dat is not a results file"):
         read_results(str(path))
 
