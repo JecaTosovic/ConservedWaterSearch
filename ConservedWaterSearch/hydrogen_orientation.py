@@ -457,8 +457,9 @@ def find_half_conserved_orientations(
     The main hydrogen is the biggest cluster that is one direction, its
     orientations within half the water angle (rms) of their mean direction.
 
-    When the other hydrogen is in tight states only, each state is a water:
-    the states are the waters whose other hydrogen is within angstd_cutoff
+    When the other hydrogen is in tight states only, each state found is a
+    water (small states are often not found, see the docs): the states are
+    the waters whose other hydrogen is within angstd_cutoff
     (rms) of its mean and holds 5 or more orientations (more than two standard
     errors of their count), their windows of azimuth on the cone
     (angstd_cutoff either side) do not overlap, and fewer than 15% of the
@@ -477,8 +478,8 @@ def find_half_conserved_orientations(
     direction; it is not a water geometry. Half the water angle is a limit on
     the spread of a cluster, not a sharp limit on a single lump of the second
     hydrogen on the cone, which ends as such a water the more often the wider
-    it is (with FCW not searched: 28% of sites with all second hydrogens under
-    35 degrees rms from their mean, 68% at 44 to 48, 86% at 50 to 54, 95% from
+    it is (with FCW not searched: 14% of sites with all second hydrogens under
+    35 degrees rms from their mean, 63% at 44 to 48, 83% at 50 to 54, 96% from
     56).
 
     Args:

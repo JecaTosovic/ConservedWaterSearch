@@ -1415,8 +1415,10 @@ def _states_on_the_cone(sizes, azimuths, sd):
     ],
 )
 def test_small_tight_states_on_the_cone_are_waters(sizes, azimuths, sd, seed):
-    # every second hydrogen in a tight state, nothing diffuse: each state is a
-    # water, however few molecules it holds (5 or more)
+    # every second hydrogen in a tight state 90 deg or more from the next,
+    # nothing diffuse, sampled evenly: each state is a water, here down to 5 or
+    # 6 molecules; in random samples small states are often missed (see the
+    # docs)
     h1, h2 = _states_on_the_cone(sizes, azimuths, sd)
     states = [_along(a) for a in azimuths]
     res = ConservedWaterSearch.hydrogen_orientation.hydrogen_orientation_analysis(
