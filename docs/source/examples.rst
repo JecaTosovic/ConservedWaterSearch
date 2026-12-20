@@ -147,9 +147,9 @@ Every option is now given to :code:`WaterClustering`, and :code:`run` starts eve
 - MSRC and QMSRC now scan at most 30 values of :code:`min_samples` by default. Version 0.5.1 scanned every integer from :code:`n` down to a quarter of it, which :code:`min_samples=range(max(int(n * 0.25), 2), n + 1)` gives.
 - :code:`lower_minsamp_pct=p` becomes :code:`min_samples=range(max(int(n * p), 2), n + 1)`.
 - :code:`lower_minsamp_pct=p, every_minsamp=s` becomes :code:`min_samples=[m for m in range(int(n * p), n + 1, s) if m >= 2]` (:code:`p` was 0.25 unless given); values below 2, which OPTICS refuses, are left out.
-- In development versions after 0.5.1, :code:`single_clustering` on an instance given several :code:`min_samples` or xis scanned them all: give the same values with :code:`clustering_procedure="QMSRC"`, as SC takes one of each.
+- In development versions after 0.5.1, :code:`single_clustering` on an instance given several :code:`min_samples` or xis scanned them all, with the one not given filled in as single clustering fills it. Give :code:`clustering_procedure="QMSRC"` with the same values, and the one not given as :code:`min_samples=min(max(int(numbpct_oxygen * n), 2), n)` or :code:`xis=0.05`.
 - :code:`wc.restart_cluster(results_file, data_file)` and :code:`WaterClustering.create_from_files_and_restart(results_file, data_file)` become :code:`wc = WaterClustering.restart(data_file, results_file)`, the data file first. The restart keeps saving to both files.
-- :code:`wc.read_and_set_water_clust_options(results_file)` becomes :code:`wc = WaterClustering.create_from_file(results_file)`.
+- :code:`wc.read_and_set_water_clust_options(results_file)` becomes :code:`wc = WaterClustering.create_from_file(results_file)`. A results file whose options the constructor refuses, as version 0.5.1 could write them (:code:`min_samples` above :code:`n`, or none of 2 or more), is refused with the constructor's message; :code:`restart` reads such a file with its data file as before.
 - :code:`restart` and :code:`create_from_file` are classmethods that return a new instance, so use what they return: :code:`wc.restart(data_file, results_file)` without :code:`wc = ...` leaves :code:`wc` as it was.
 
 
