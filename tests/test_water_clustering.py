@@ -3743,3 +3743,77 @@ def test_signed_zeros_do_not_change_the_restart_data_file(tmp_path):
     assert runs[0].water_type == ["FCW"]
     _assert_same_results(runs[1], runs[0])
     assert files[0] == files[1]
+
+
+def _umbrella_sites(nsnaps=40, seed=0):
+    """Oxygens and hydrogen orientations of three sites, by snapshot.
+
+    Two sites whose second hydrogen moves freely around the first, one with
+    both hydrogens fixed.
+    """
+    rng = np.random.default_rng(seed)
+    angle = np.deg2rad(104.5)
+
+    def on_cone(main, azimuths):
+        e1 = np.cross(main, [0.3, 0.5, 0.8])
+        e1 /= np.linalg.norm(e1)
+        e2 = np.cross(main, e1)
+        ring = np.outer(np.cos(azimuths), e1) + np.outer(np.sin(azimuths), e2)
+        return np.cos(angle) * main + np.sin(angle) * ring
+
+    oxygens, h1s, h2s = [], [], []
+    for centre, main, free in (
+        ([0.0, 0.0, 0.0], np.array([1.0, 0, 0]), True),
+        ([6.0, 0.0, 0.0], np.array([0, 1.0, 0]), True),
+        ([0.0, 6.0, 0.0], np.array([0, 0, 1.0]), False),
+    ):
+        oxygens.append(centre + rng.normal(0, 0.05, (nsnaps, 3)))
+        azimuths = rng.uniform(0, 2 * np.pi, nsnaps) if free else np.zeros(nsnaps)
+        h1 = main + rng.normal(0, 0.03, (nsnaps, 3))
+        h2 = on_cone(main, azimuths) + rng.normal(0, 0.03, (nsnaps, 3))
+        h1s.append(h1 / np.linalg.norm(h1, axis=1, keepdims=True))
+        h2s.append(h2 / np.linalg.norm(h2, axis=1, keepdims=True))
+    # snapshot by snapshot, as a trajectory gives them
+    return [np.stack(a, axis=1).reshape(-1, 3) for a in (oxygens, h1s, h2s)]
+
+
+def test_restart_after_each_checkpoint_of_a_run_with_umbrella_waters(
+    tmp_path, monkeypatch
+):
+    # a run holding two HCWs whose second hydrogen moves freely (H2 equal to
+    # H1), interrupted after each of its checkpoints and restarted, ends as the
+    # run not interrupted
+    data = _umbrella_sites()
+    reference = WaterClustering(40)
+    reference.run(*data)
+    umbrellas = [
+        t == "HCW" and np.array_equal(h1, h2)
+        for t, h1, h2 in zip(
+            reference.water_type, reference.waterH1, reference.waterH2, strict=True
+        )
+    ]
+    assert sum(umbrellas) == 2
+    out, dat = _checkpointed_files(tmp_path)
+    counted = []
+
+    def count(self, *rows):
+        _save_intermediate_data(self, *rows)
+        counted.append(len(rows[0]))
+
+    with monkeypatch.context() as m:
+        m.setattr(WaterClustering, "_save_intermediate_data", count)
+        WaterClustering(40, output_file=out, restart_data_file=dat).run(*data)
+    for stop in range(1, len(counted)):
+        calls = []
+
+        def crash_after(self, *rows, stop=stop, calls=calls):
+            _save_intermediate_data(self, *rows)
+            calls.append(1)
+            if len(calls) == stop:
+                raise _SimulatedCrashError
+
+        with monkeypatch.context() as m:
+            m.setattr(WaterClustering, "_save_intermediate_data", crash_after)
+            with pytest.raises(_SimulatedCrashError):
+                WaterClustering(40, output_file=out, restart_data_file=dat).run(*data)
+        _assert_same_results(WaterClustering.restart(dat, out), reference)
