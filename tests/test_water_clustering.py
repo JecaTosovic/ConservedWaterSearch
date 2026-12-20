@@ -3208,6 +3208,34 @@ def test_checkpoint_with_its_first_line_changed_is_no_data_file(
         read_results(dat)
 
 
+@pytest.mark.parametrize("edit", [*_FIRST_LINE_CHANGED, "cut in its first line"])
+def test_create_from_file_refuses_a_checkpoint_as_read_results_does(
+    tmp_path, monkeypatch, edit
+):
+    _, dat, _ = _mid_run_checkpoint(tmp_path, monkeypatch)
+    text = Path(dat).read_text()
+    if edit == "cut in its first line":
+        text = text[:9]
+    else:
+        text = _FIRST_LINE_CHANGED[edit](text)
+    Path(dat).write_text(text)
+    match = f"{re.escape(dat)} is a checkpoint, not a results file"
+    with pytest.raises(ValueError, match=match):
+        read_results(dat)
+    with pytest.raises(ValueError, match=match):
+        WaterClustering.create_from_file(dat)
+
+
+def test_create_from_file_of_a_whole_first_line_is_no_cut_checkpoint(tmp_path):
+    # the beginning of that line, ended, is no checkpoint cut short
+    path = tmp_path / "results.dat"
+    path.write_text("# Conserv\n")
+    with pytest.raises(ValueError, match="fewer than 27 option lines"):
+        read_results(str(path))
+    with pytest.raises(ValueError, match="invalid literal for int"):
+        WaterClustering.create_from_file(str(path))
+
+
 def test_restart_from_a_data_file_named_as_compressed(tmp_path, monkeypatch):
     # its rows are read as the text it is, from the one handle its header is read
     # from, not by numpy from its name, which would take it as gzip
