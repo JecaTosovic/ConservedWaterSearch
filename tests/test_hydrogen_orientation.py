@@ -1552,3 +1552,17 @@ def test_a_peak_counts_the_noise_of_what_lies_beside_it():
     for near, peak in ((12, False), (14, True)):
         others = np.vstack([np.tile(B_DIR, (near, 1)), np.tile(_along(20), (3, 1))])
         assert is_peak(others, B_DIR, A_DIR, 17.0) == peak
+
+
+def test_a_state_is_one_direction(monkeypatch):
+    # second hydrogen in tight states of 30 at 0 and 120 deg of azimuth, and a
+    # cluster of 6 split between 180 and 320 deg (67 deg from its mean, rms):
+    # more than half the water angle, no state, so two waters
+    sizes, azimuths = (30, 30, 3, 3), (0, 120, 180, 320)
+    h2 = np.vstack(
+        [np.tile(_along(a), (m, 1)) for a, m in zip(azimuths, sizes, strict=True)]
+    )
+    h1 = _disc(A_DIR, len(h2), 1.0)
+    labels = np.r_[np.zeros(len(h1)), np.repeat([1, 2, 3, 3], sizes)].astype(int)
+    res = _half_conserved_with_labels(monkeypatch, np.vstack([h1, h2]), labels)
+    assert len(res) == 2
