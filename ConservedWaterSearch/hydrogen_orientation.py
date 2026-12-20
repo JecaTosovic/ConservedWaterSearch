@@ -1359,7 +1359,7 @@ def __distinct_waters(
                     )
                     if (
                         apart <= max_angle
-                        and all(__one_peak(x, y) for x, y in sides)
+                        and all(__no_dip(x, y) for x, y in sides)
                         and all(__spread(np.vstack(side)) < 104.5 / 2 for side in sides)
                     ):
                         merge.append((apart, a, b, other))
