@@ -1696,3 +1696,26 @@ def test_a_state_window_is_angstd_cutoff_either_side(monkeypatch):
     labels = np.r_[np.zeros(len(h1)), np.repeat([1, 2, 3], (30, 30, 6))].astype(int)
     res = _half_conserved_with_labels(monkeypatch, np.vstack([h1, h2]), labels)
     assert len(res) == 3
+
+
+def _turned_states(sep, sizes, sd):
+    """H1 and H2 of two states of a water, the second turned sep deg in its plane."""
+    normal = np.cross(A_DIR, B_DIR)
+    a2, b2 = _turned(A_DIR, normal, sep), _turned(B_DIR, normal, sep)
+    h1 = np.vstack([_disc(A_DIR, sizes[0], sd), _disc(a2, sizes[1], sd)])
+    h2 = np.vstack([_disc(B_DIR, sizes[0], sd), _disc(b2, sizes[1], sd)])
+    return h1, h2
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2, 3])
+@pytest.mark.parametrize("sep", [25, 30])
+def test_no_hcw_water_of_a_few_left_out_orientations(sep, seed):
+    # two states of a water turned 25 or 30 deg in its plane, 150 molecules
+    # each scattered 15 deg: whatever HCW waters are reported hold 5 or more
+    # orientations, none of one or two orientations OPTICS left out, so every
+    # one has the water angle
+    h1, h2 = _turned_states(sep, (150, 150), 15.0)
+    res = ConservedWaterSearch.hydrogen_orientation.hydrogen_orientation_analysis(
+        _molecules_in_order(h1, h2, seed)
+    )
+    assert all(80 < _angle(r[0], r[1]) < 130 for r in res if r[2] == "HCW")

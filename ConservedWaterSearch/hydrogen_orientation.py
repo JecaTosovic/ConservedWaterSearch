@@ -15,6 +15,10 @@ import numpy as np
 from sklearn.cluster import OPTICS, KMeans
 from sklearn.exceptions import ConvergenceWarning
 
+# fewest orientations of a state or peak of the second hydrogen of an HCW: more
+# than two standard errors of their count
+_FEWEST = 5
+
 
 def hydrogen_orientation_analysis(
     orientations: np.ndarray,
@@ -617,7 +621,7 @@ def find_half_conserved_orientations(
                 inside = np.zeros(len(others), dtype=bool)
                 for w in waters:
                     second = orientations[np.isin(labels, w[1])]
-                    if __spread(second) <= angstd_cutoff and len(second) > 4:
+                    if __spread(second) <= angstd_cutoff and len(second) >= _FEWEST:
                         states.append(w)
                         centres.append(second.mean(0))
                         inside |= (
@@ -654,8 +658,12 @@ def find_half_conserved_orientations(
                         beside = orientations[
                             (labels != bestcand) & ~np.isin(labels, apart)
                         ]
-                        if spread < 104.5 / 2 and __is_peak(
-                            beside, second.mean(0), main, max(angstd_cutoff, spread)
+                        if (
+                            len(second) >= _FEWEST
+                            and spread < 104.5 / 2
+                            and __is_peak(
+                                beside, second.mean(0), main, max(angstd_cutoff, spread)
+                            )
                         ):
                             peaks.append(w)
                 for i, j in peaks or [([bestcand], [bestcand])]:
