@@ -1595,3 +1595,34 @@ def test_no_water_between_states(seed):
     )
     assert len(res) >= 3
     assert max(min(_angle(r[1], _along(a)) for a in azimuths) for r in res) < 5
+
+
+def test_lumps_of_orientations_of_any_length():
+    # the lumps of orientations do not depend on their lengths: four tight lumps
+    # in a row, every other orientation 10 times longer, are four lumps
+    lumps = ConservedWaterSearch.hydrogen_orientation.__dict__["__lumps"]
+    x = np.vstack([_disc(_along(20 * k), 30, 1.5) for k in range(4)])
+    x[::2] *= 10
+    assert sorted(map(len, lumps(x))) == [30] * 4
+    y = np.vstack(
+        [
+            _disc(_along(0), 100, 5.0),
+            _disc(_along(10), 100, 5.0),
+            _disc(_along(30), 30, 1.5),
+        ]
+    )
+    y[::3] *= 0.1
+    assert sorted(map(len, lumps(y))) == [30, 200]
+
+
+def test_a_cluster_of_three_states_is_cut_into_three_waters(monkeypatch):
+    # second hydrogen in three tight states 40 deg of azimuth apart (30 each,
+    # scattered 2 deg) that OPTICS took as one cluster: cut into three
+    # clusters, three waters
+    azimuths = (0, 40, 80)
+    h2 = np.vstack([_disc(_along(a), 30, 2.0) for a in azimuths])
+    h1 = _disc(A_DIR, 90, 1.0)
+    labels = np.r_[np.zeros(90), np.ones(90)].astype(int)
+    res = _half_conserved_with_labels(monkeypatch, np.vstack([h1, h2]), labels)
+    assert len(res) == 3
+    assert max(min(_angle(r[1], _along(a)) for a in azimuths) for r in res) < 1
