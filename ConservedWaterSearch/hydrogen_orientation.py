@@ -454,7 +454,11 @@ def find_half_conserved_orientations(
     whole, as long as its orientations stay within angstd_cutoff (rms angle)
     of their mean direction and no cluster in it is a peak apart from the
     others; a cluster with a dip inside is cut into its lumps, as the FCW
-    check sees them. Waters whose other hydrogen's orientations form one peak
+    check sees them, but one that spreads half the water angle (rms) or more
+    only when every lump is within angstd_cutoff, so a ring is not cut into
+    parts that look like directions. A wide state can then go unreported: one
+    state scattered 30 degrees with 300 to 1000 molecules gives no water on 59
+    of 90 sites. Waters whose other hydrogen's orientations form one peak
     are one state, reported once at the mean of all of them; two peaks with a
     dip between them are two waters (for waters up to angstd_cutoff apart and
     the limits of the dip, see :py:func:`find_weakly_conserved_orientations`).
@@ -482,9 +486,9 @@ def find_half_conserved_orientations(
     direction; it is not a water geometry. Half the water angle is a limit on
     the spread of a cluster, not a sharp limit on a single lump of the second
     hydrogen on the cone, which ends as such a water the more often the wider
-    it is (with FCW not searched: 14% of sites with all second hydrogens under
-    35 degrees rms from their mean, 63% at 44 to 48, 83% at 50 to 54, 96% from
-    56).
+    it is (with FCW not searched: 22% of sites with all second hydrogens under
+    35 degrees rms from their mean, from 58% with 30 molecules to none with
+    300; 67% at 44 to 48, 76% at 50 to 54, 95% from 56).
 
     Args:
         orientations (np.ndarray): array of hydrogen
@@ -745,22 +749,23 @@ def find_weakly_conserved_orientations(
     angdiff_cutoff of 104.5 the one nearer it on average; without such a
     layout the partner is the one closest to the water angle. Two waters
     whose directions are within angstd_cutoff of each other are one state
-    when, for each hydrogen, their orientations form one peak: along the
-    line through the two mean directions, their density at the midpoint is
+    when, for each hydrogen, there is no dip between their orientations: along
+    the line through the two mean directions, their density at the midpoint is
     not lower than at either mean by more than the noise of the counts (mean
-    directions less than 5 degrees apart are always one), and are together
-    one direction (within half the water angle, rms, of their mean
-    direction); orientations with a dip inside are never one peak.
-    One state is reported once, at the mean of all its orientations; the
-    closest two waters are merged first, then again, until no two are one
-    state. Two equal gaussian peaks (a dip from 2 standard deviations apart)
-    are told apart in random samples of 30 orientations each in 69% at 4.5
-    standard deviations apart (94% at 5), of 50 in 69% at 4 (93% at 4.5), of
-    100 in 57% at 3.5 (97% at 4) and of 300 in 45% at 3 (all at 3.5). A peak
-    of fewer than about 10 orientations shows no dip at any distance: under 2%
-    of samples with 5 or 7 each up to 6 standard deviations apart, 39% at 6
-    with 10. Nothing is found when fewer than two waters can be reported: a
-    WCW has several sets of preferred orientations.
+    directions less than 5 degrees apart are always one), and they are
+    together one direction (within half the water angle, rms, of their mean
+    direction); a dip inside either is not looked for, so a cluster of two
+    lumps and one between them can be one state. One state is reported once,
+    at the mean of all its orientations; the closest two waters are merged
+    first, then again, until no two are one state. Two equal gaussian peaks
+    (a dip from 2 standard deviations apart) are told apart in random samples
+    of 30 orientations each in 69% at 4.5 standard deviations apart (94% at
+    5), of 50 in 69% at 4 (93% at 4.5), of 100 in 57% at 3.5 (97% at 4) and
+    of 300 in 45% at 3 (all at 3.5). A peak of fewer than about 10
+    orientations shows no dip at any distance: under 2% of samples with 5 or 7
+    each up to 6 standard deviations apart, 39% at 6 with 10. Nothing is found
+    when fewer than two waters can be reported: a WCW has several sets of
+    preferred orientations.
 
     Args:
         orientations (np.ndarray): array of hydrogen
@@ -1338,14 +1343,14 @@ def __distinct_waters(
     """Waters of pairs of clusters, the waters of one state merged into one.
 
     Two waters whose directions are within max_angle of each other (either
-    way round) are one state when, for each hydrogen, their orientations form
-    one peak and are together one direction (within half the water angle, rms,
-    of their mean direction). The closest two such waters are merged first,
-    then again among what is left, until no two are one state. Each water is
-    the clusters of its two hydrogens, reported at the mean of all their
-    orientations; the one more molecules have comes first (without molecules,
-    the one whose smaller set of clusters is bigger). Not ment for general
-    usage.
+    way round) are one state when, for each hydrogen, there is no dip between
+    their orientations (see :py:func:`__no_dip`) and they are together one
+    direction (within half the water angle, rms, of their mean direction).
+    The closest two such waters are merged first, then again among what is
+    left, until no two are one state. Each water is the clusters of its two
+    hydrogens, reported at the mean of all their orientations; the one more
+    molecules have comes first (without molecules, the one whose smaller set
+    of clusters is bigger). Not ment for general usage.
 
     """
 
