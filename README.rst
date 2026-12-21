@@ -104,8 +104,10 @@ The easiest way to use CWS is by calling :code:`WaterClustering` class. The star
    # the molecules may come in any order, the results do not depend on it
    Opos = np.loadtxt("oxygen_coordinates.dat")
    Hpos = np.loadtxt("hydrogen_coordinates.dat")
+   # all options are given here; the procedure is MSRC unless another is chosen,
+   # e.g. clustering_procedure="SC"
    wc = WaterClustering(nsnaps=Nsnap)
-   wc.multi_stage_reclustering(*get_orientations_from_positions(Opos, Hpos))
+   wc.run(*get_orientations_from_positions(Opos, Hpos))
    print(wc.water_type)
    # "aligned.pdb" should be the snapshot original trajectory was aligned to.
    wc.visualise_pymol(aligned_protein = "aligned.pdb", output_file = "waters.pse")

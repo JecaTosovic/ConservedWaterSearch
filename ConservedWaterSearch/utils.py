@@ -65,7 +65,7 @@ def _append_new_result(
             print(water_type, *waterO, file=f)
 
 
-# the first line of a checkpoint (see WaterClustering.restart_cluster), and the
+# the first line of a checkpoint (see WaterClustering.restart), and the
 # start of its second, which only a checkpoint has
 _CHECKPOINT = "# ConservedWaterSearch checkpoint"
 _COUNTS = re.compile(r"#\s*waters\s+\d+\s+rows\s+\d+\s+(?:next|finished)")
