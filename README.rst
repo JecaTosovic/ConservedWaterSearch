@@ -15,7 +15,7 @@ Requirements: Python 3.11+ and NumPy 2+.
 .. image:: https://raw.githubusercontent.com/JecaTosovic/ConservedWaterSearch/main/docs/source/figs/Scheme.png
   :width: 700
 
-Conserved water molecules can be classified into 3 distinct conserved water types based on their hydrogen orientation: Fully Conserved Waters (FCW), Half Conserved Waters (HCW) and Weakly Conserved Waters (WCW) - see figure below for examples and more information or see `CWS docs <https://conservedwatersearch.readthedocs.io/en/latest/conservedwaters.html>`_.
+Conserved water molecules can be classified into 3 distinct conserved water types based on their hydrogen orientation: Fully Conserved Waters (FCW), Half Conserved Waters (HCW) and Weakly Conserved Waters (WCW) - see figure below for examples and more information or see `CWS docs <https://conservedwatersearch.readthedocs.io/en/latest/conservedwaters.html>`_. An HCW whose second hydrogen moves freely around the first is reported as one water with the second hydrogen equal to the first, which means it has no preferred direction; it is not a water geometry.
 
 .. image:: https://raw.githubusercontent.com/JecaTosovic/ConservedWaterSearch/main/docs/source/figs/WaterTypes.png
   :width: 700
@@ -115,7 +115,7 @@ The easiest way to use CWS is by calling :code:`WaterClustering` class. The star
 .. image:: https://raw.githubusercontent.com/JecaTosovic/ConservedWaterSearch/main/docs/source/figs/Results.png
   :width: 700
 
-Sometimes users might want to explicitly classify conserved water molecules. A simple python code can be used to classify waters into categories given an array of 3D oxygen coordinates and their related relative hydrogen orientations:
+Sometimes users might want to explicitly classify conserved water molecules. A simple python code can be used to classify waters into categories given an array of 3D oxygen coordinates and their related relative hydrogen orientations. The array holds the two hydrogen orientations of each water molecule, either in consecutive rows (H1 and H2 of the first molecule, then of the second, ..., as in the files in ``tests/data``) or all H1 orientations followed by the H2 orientations in the same order:
 
 .. code:: python
 

@@ -205,7 +205,7 @@ class WaterClustering:
         other_waters_hyd_minsamp_pct: float = 0.15,
         nonFCW_angdiff_cutoff: float = 15,
         HCW_angstd_cutoff: float = 17,
-        WCW_angstd_cutoff: float = 20,
+        WCW_angstd_cutoff: float = 22.5,
         weakly_explained: float = 0.7,
         xiFCW: tuple[float] | list[float] = (0.03,),
         xiHCW: tuple[float] | list[float] = (0.05, 0.01),
@@ -298,14 +298,19 @@ class WaterClustering:
             nonFCW_angdiff_cutoff (float, optional): Maximum difference (in
                 deg) between 104.5 and the mean angle of orientations to the
                 mean direction of a hydrogen orientation cluster allowed for
-                HCW and WCW. Defaults to 15.
+                HCW and WCW; also the largest median difference between
+                104.5 and the angle of the two hydrogens of the molecules
+                for a row layout to be used. Defaults to 15.
             HCW_angstd_cutoff (float, optional): Maximum standard deviation
                 (in deg) of the angles of all other orientations to the mean
                 direction of the main hydrogen orientation cluster allowed
-                for HCW. Defaults to 17.
+                for HCW; also the largest spread (rms angle to their mean
+                direction) up to which a cluster is grown, and the angle
+                within which two HCW waters can be one state. Defaults to 17.
             WCW_angstd_cutoff (float, optional): Maximum standard deviation
-                cutoff for WCW angles to be considered correct water angles.
-                Defaults to 20.
+                cutoff for WCW angles to be considered correct water angles;
+                also the angle within which two WCW waters can be one state.
+                Defaults to 22.5.
             weakly_explained (float, optional): percentage of explained
                 hydrogen orientations for water to be considered WCW.
                 Defaults to 0.7.
@@ -435,6 +440,9 @@ class WaterClustering:
         Top of the results file contains clustering parameters after
         which results are saved in the same file. An existing file is
         replaced only once the new one is completely written.
+        An HCW whose second hydrogen moves freely around the first is reported
+        as one water with the second hydrogen equal to the first, which means it
+        has no preferred direction; it is not a water geometry.
 
         Args:
             file_name (str): File name to save results to.
@@ -783,6 +791,9 @@ class WaterClustering:
     ) -> None:
         """Visualise results using `pymol <https://pymol.org/>`__.
 
+        An HCW whose second hydrogen moves freely around the first (H2 equal
+        to H1) is drawn with one hydrogen.
+
         Args:
             aligned_protein (str, optional): file name containing protein
                 configuration trajectory was aligned to. If ``None``
@@ -842,7 +853,8 @@ class WaterClustering:
         `nglview <https://github.com/nglviewer/nglview>`__ can be used to
         visualise the results of the clustering procedure. We recommend using
         pymol visualisation as it is more informative and provides more
-        options.
+        options. An HCW whose second hydrogen moves freely around the first
+        (H2 equal to H1) is drawn with one hydrogen.
 
         Args:
             aligned_protein (str, optional): File containing protein
@@ -927,7 +939,10 @@ class WaterClustering:
             of the hydrogen's orientation cluster, so 1 A from the oxygen
             (with ``normalize_orientations=False`` the vector instead has
             the length of the oxygen cluster's first hydrogen 1
-            orientation)
+            orientation).
+            An HCW whose second hydrogen moves freely around the first is reported
+            as one water with the second hydrogen equal to the first, which means it
+            has no preferred direction; it is not a water geometry.
         """
         return self._waterH1
 
@@ -938,7 +953,10 @@ class WaterClustering:
         Returns:
             list[np.ndarray]: Returns a list of 3D xyz
             coordinates of second hydrogens' positions in space, placed
-            as in :py:attr:`waterH1`
+            as in :py:attr:`waterH1`.
+            An HCW whose second hydrogen moves freely around the first is reported
+            as one water with the second hydrogen equal to the first, which means it
+            has no preferred direction; it is not a water geometry.
         """
         return self._waterH2
 
@@ -957,6 +975,9 @@ class WaterClustering:
         a mean hydrogen position.
         Waters found by oxygen clustering only ("O_clust") have no
         "H1" and "H2".
+        An HCW whose second hydrogen moves freely around the first is reported
+        as one water with the second hydrogen equal to the first, which means it
+        has no preferred direction; it is not a water geometry.
         """
         water_clusters = []
         for i in range(len(self._waterO)):
